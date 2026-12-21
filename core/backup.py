@@ -6,6 +6,10 @@ schedule change a snapshot (keyed by Lilly ID) is uploaded as a bundle of a
 private Connect content item owned by the API key's user. If the app starts
 with an empty database, the latest snapshot is restored automatically.
 
+No email is sent at startup: a deploy or a Runtime settings save also
+restarts the process. Users are emailed by the scheduler only when one of
+their schedules is actually due and cannot run (no live session).
+
 Configuration: SCHEDULER_BACKUP_API_KEY (Connect API key, set in Vars).
 The server URL comes from CONNECT_SERVER, which Connect provides.
 """
@@ -21,9 +25,9 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
-from config.constants import BACKUP_API_KEY_ENV, BACKUP_CONTENT_NAME, ADMIN_USERS
+from config.constants import BACKUP_API_KEY_ENV, BACKUP_CONTENT_NAME, TZ_OFFSET_HOURS
 from core.database import get_connection
 
 log = logging.getLogger("SASBackend")
@@ -40,7 +44,19 @@ _trigger = threading.Event()
 _start_lock = threading.Lock()
 _started = False
 _content_guid = None
+_USER_TZ = timezone(timedelta(hours=TZ_OFFSET_HOURS))
+
+
+def _now_str() -> str:
+    """Current time in the user's timezone (IST by default) for display."""
+    return datetime.now(_USER_TZ).strftime("%Y-%m-%d %H:%M IST")
+
+
 _status = {
+    "process_started": _now_str(),
+    "process_id": os.getpid(),
+    "backup_pending": False,
+    "remote_backup_at": "",
     "last_backup": "",
     "last_backup_count": 0,
     "last_error": "",
@@ -186,7 +202,7 @@ def backup_now() -> int:
     # above), so it reflects users genuinely deleting their schedules.
     rows = export_schedules()
 
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    stamp = _now_str()
     payload = json.dumps({"version": 1, "created_at": stamp, "schedules": rows},
                          indent=1).encode("utf-8")
 
@@ -204,13 +220,15 @@ def backup_now() -> int:
     except Exception as e:
         log.debug(f"[BACKUP] Prune skipped: {e}")
 
-    _status.update(last_backup=stamp, last_backup_count=len(rows), last_error="")
+    _status.update(last_backup=stamp, last_backup_count=len(rows), last_error="",
+                   remote_backup_at=stamp)
     log.info(f"[BACKUP] Backed up {len(rows)} schedule(s) (bundle {bundle['id']})")
     return len(rows)
 
 
 def request_backup():
     """Ask the background worker to back up soon (changes are coalesced)."""
+    _status["backup_pending"] = True
     _trigger.set()
 
 
@@ -231,6 +249,7 @@ def fetch_latest_backup():
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
         member = tar.extractfile(BACKUP_FILE)
         data = json.loads(member.read().decode("utf-8"))
+    _status["remote_backup_at"] = data.get("created_at", "")
     return data.get("schedules", [])
 
 
@@ -299,12 +318,12 @@ def _restore_until_done():
         try:
             rows = fetch_latest_backup()
             if rows is None:
-                _status["restore_message"] = "Started empty; no backup existed yet."
+                _status["restore_message"] = f"App started with an empty database at {_now_str()}; no backup existed yet."
             else:
                 added, _ = restore_schedules(rows)
                 _status["restore_message"] = (
-                    f"Started empty; restored {added} schedule(s) from backup at "
-                    f"{datetime.now():%Y-%m-%d %H:%M}.")
+                    f"App started with an empty database at {_now_str()}; restored "
+                    f"{added} schedule(s) from the backup taken {_status['remote_backup_at']}.")
             _status["restore_pending"] = False
             log.info(f"[BACKUP] {_status['restore_message']}")
             return
@@ -315,37 +334,6 @@ def _restore_until_done():
 
 
 # ============================================================================
-# RESTART ALERT
-# ============================================================================
-
-def _send_restart_alerts():
-    """Tell every user with active schedules that they must log in again."""
-    from core.email_notify import send_restart_notification, send_admin_restart_summary
-
-    rows = get_connection().execute("""
-        SELECT u.username, COUNT(*) AS n
-        FROM schedules s JOIN users u ON s.owner_id = u.id
-        WHERE s.active = 1
-        GROUP BY u.username
-        ORDER BY u.username COLLATE NOCASE
-    """).fetchall()
-    if not rows:
-        return
-    counts = [(r["username"], r["n"]) for r in rows]
-    for username, n in counts:
-        try:
-            send_restart_notification(username, n)
-        except Exception as e:
-            log.debug(f"[BACKUP] Restart email failed for {username}: {e}")
-    for admin in ADMIN_USERS:
-        try:
-            send_admin_restart_summary(admin, counts, _status["restore_message"])
-        except Exception as e:
-            log.debug(f"[BACKUP] Admin summary email failed: {e}")
-    log.info(f"[BACKUP] Restart alerts sent to {len(counts)} user(s)")
-
-
-# ============================================================================
 # WORKER
 # ============================================================================
 
@@ -353,19 +341,10 @@ def _worker(started_empty: bool):
     if is_configured():
         if started_empty:
             _status["restore_pending"] = True
-            # Restore first so the alert emails reach every restored user.
-            # Give it a few minutes; it keeps retrying in the background after that.
-            restorer = threading.Thread(target=_restore_until_done, daemon=True)
-            restorer.start()
-            restorer.join(timeout=5 * RETRY_SEC)
+            _restore_until_done()
         _trigger.set()  # take a snapshot of the current state right away
     else:
         log.warning(f"[BACKUP] Not configured -- set {BACKUP_API_KEY_ENV} in the app's Vars")
-
-    try:
-        _send_restart_alerts()
-    except Exception as e:
-        log.warning(f"[BACKUP] Restart alerts failed: {e}")
 
     while True:
         _trigger.wait()
@@ -380,8 +359,9 @@ def _worker(started_empty: bool):
             continue
         try:
             backup_now()
+            _status["backup_pending"] = _trigger.is_set()
         except Exception as e:
-            _status["last_error"] = f"{datetime.now():%Y-%m-%d %H:%M} {e}"
+            _status["last_error"] = f"{_now_str()}: {e}"
             log.warning(f"[BACKUP] Backup failed, retrying in {RETRY_SEC}s: {e}")
             time.sleep(RETRY_SEC)
             _trigger.set()

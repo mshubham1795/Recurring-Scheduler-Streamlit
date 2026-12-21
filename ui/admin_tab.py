@@ -38,6 +38,8 @@ def render():
     # ── Backup status ──
     status = backup.get_status()
     st.markdown("#### Automatic Backup")
+    st.caption(f"App process {status['process_id']} running since {status['process_started']}. "
+               f"If this changes without a deploy or settings change, Connect restarted the app.")
     if not status["configured"]:
         if not status["key_set"]:
             st.error(f"Backup is OFF. Add **{BACKUP_API_KEY_ENV}** (Connect API key) "
@@ -47,10 +49,14 @@ def render():
     else:
         if status["restore_message"]:
             st.info(status["restore_message"])
-        if status["last_backup"]:
+        if status["restore_pending"]:
+            st.warning("Restoring from backup... (retrying until Connect responds)")
+        elif status["last_backup"]:
             st.success(f"Last backup: {status['last_backup']} ({status['last_backup_count']} schedule(s))")
+        elif status["backup_pending"]:
+            st.info("Backup in progress — refresh in a few seconds.")
         else:
-            st.warning("No backup taken yet in this session.")
+            st.info("No changes since the app started; nothing new to back up.")
         if status["last_error"]:
             st.error(f"Last backup error: {status['last_error']}")
 

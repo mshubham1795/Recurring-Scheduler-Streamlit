@@ -45,7 +45,7 @@
       "checksum": "09eb6ae939a6e17568786e62bf4d6083"
     },
     "core/email_notify.py": {
-      "checksum": "0da8063c8c36be299e1663deafb13b73"
+      "checksum": "ac3041cc252af716e18d7b0814b933f0"
     },
     "core/http_client.py": {
       "checksum": "eaef53b1dbb0f7f9d0d4a7953860aa95"
@@ -120,10 +120,10 @@
       "checksum": "e381baf18a6f06805fa51a79fb5e2cf0"
     },
     "core/backup.py": {
-      "checksum": "174fb131731884c46fd4a2a82ee83f08"
+      "checksum": "ee2f1ff5f4497ec360f5d016102f6940"
     },
     "ui/admin_tab.py": {
-      "checksum": "d8230a11f2e3ddfe4c889836d428f972"
+      "checksum": "3c65f2e1d49d7e2fc5c1f35c15298d8c"
     }
   },
   "packages": {
