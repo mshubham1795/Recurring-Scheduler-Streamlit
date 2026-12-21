@@ -101,8 +101,9 @@ def render():
 def _render_brainiac_test():
     """Read-only SSH test: can this app server log in to the Brainiac cron host?"""
     st.markdown("#### Test Brainiac Connection")
-    st.caption(f"Checks whether Posit Connect can SSH to **{BRAINIAC_HOST}**. Runs only read-only "
-               f"commands (hostname, date, crontab line count). Changes nothing; the password "
+    st.caption(f"Checks whether Posit Connect can SSH to **{BRAINIAC_HOST}**, then runs read-only "
+               f"readiness checks for cron scheduling (cron access, time zone, /lillyce mount, "
+               f"SAS launcher, your crontab). Changes nothing; the password "
                f"is used for this one login and never stored.")
 
     with st.form("brainiac_test_form", clear_on_submit=True):
@@ -119,10 +120,11 @@ def _render_brainiac_test():
             st.error("Enter your password.")
             return
         from core.brainiac import test_connection
+        me = st.session_state.get("auth_user", "").strip()
         with st.spinner(f"Connecting to {host.strip()}..."):
             try:
-                result = test_connection(st.session_state.get("auth_user", "").strip(),
-                                         password, host=host.strip())
+                result = test_connection(me, password, host=host.strip(),
+                                         sample_files=_my_schedule_files(me))
             except Exception as e:
                 result = {"ok": False, "steps": [{"step": "Test", "ok": False,
                                                    "detail": f"{type(e).__name__}: {e}", "ms": 0}],
@@ -142,3 +144,27 @@ def _render_brainiac_test():
         st.markdown(f"{icon} **{s['step']}** ({s['ms']} ms) — `{s['detail']}`")
     if result["outputs"]:
         st.code("\n".join(f"{k}: {v}" for k, v in result["outputs"].items()), language="text")
+    if result.get("readiness"):
+        st.markdown("##### Cron readiness checks")
+        st.caption("Informational. Please share a screenshot of this section so we can plan the "
+                   "Brainiac cron option (CLUWE scheduling is unchanged).")
+        st.code("\n\n".join(f"── {k} ──\n{v}" for k, v in result["readiness"].items()),
+                language="text")
+
+
+def _my_schedule_files(username: str) -> list:
+    """Full Linux paths of up to 3 of this user's active schedules."""
+    from core.paths import to_linux
+    files = []
+    for r in backup.export_schedules():
+        if r["username"].lower() != username.lower() or not r["active"]:
+            continue
+        name = r["file"] or ""
+        if name and not name.lower().endswith(".sas"):
+            name += ".sas"
+        path = to_linux(r["path"] or "").rstrip("/") + "/" + name
+        if path not in files:
+            files.append(path)
+        if len(files) == 3:
+            break
+    return files

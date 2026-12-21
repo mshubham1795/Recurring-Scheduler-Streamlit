@@ -123,10 +123,10 @@
       "checksum": "ee2f1ff5f4497ec360f5d016102f6940"
     },
     "ui/admin_tab.py": {
-      "checksum": "7c2bd146db815cfe31273601a30a7453"
+      "checksum": "4c863d1e0972ba2ed7668ff0f2a9f6c8"
     },
     "core/brainiac.py": {
-      "checksum": "3702c88ab3584768f10e4450bcd40884"
+      "checksum": "23d405999348bfb432e5c29e2ca526d2"
     }
   },
   "packages": {

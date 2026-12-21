@@ -4,6 +4,7 @@ Read-only: runs a few informational commands and changes nothing.
 The password is used for this one login only and is never stored.
 """
 import time
+import shlex
 import socket
 import logging
 
@@ -22,6 +23,36 @@ _TEST_COMMANDS = [
     ("Mail command", "command -v mailx || command -v mail || echo none"),
 ]
 
+# Readiness checks for cron-based scheduling -- all read-only.
+# `timeout` guards against hung network mounts.
+_READINESS_COMMANDS = [
+    ("Cron daemon", "systemctl is-active crond 2>/dev/null || "
+                    "(pgrep -x crond >/dev/null && echo 'running (pgrep)' || echo 'NOT running')"),
+    ("Cron access", "for f in /etc/cron.allow /etc/cron.deny; do "
+                    "if [ -e $f ]; then echo \"$f exists; me listed: "
+                    "$(grep -ixc \"$(id -un)\" $f 2>&1)\"; else echo \"$f not present\"; fi; done"),
+    ("IST time zone", "ls /usr/share/zoneinfo/Asia/Kolkata 2>&1 && TZ=Asia/Kolkata date"),
+    ("Shell / home", "echo \"shell=$SHELL home=$HOME\"; "
+                     "test -w \"$HOME\" && echo 'home writable' || echo 'home NOT writable'"),
+    ("Home disk", "timeout 5 df -hP \"$HOME\" 2>&1 | tail -1"),
+    ("/lillyce mount", "timeout 5 df -hP /lillyce 2>&1 | tail -1; "
+                       "timeout 5 ls -d /lillyce/qa 2>&1"),
+    ("SAS launcher script", "cat /lrlhps/apps/sas/sas 2>&1"),
+    ("SAS / Grid tools", "for c in sas sasgsub bsub qsub; do "
+                         "printf '%s: ' $c; command -v $c || echo 'not on PATH'; done"),
+    ("Current crontab", "crontab -l 2>&1"),
+]
+
+
+def _readiness_commands(sample_files):
+    """Readiness checks plus a readability test for a few of the user's .sas files."""
+    cmds = list(_READINESS_COMMANDS)
+    for i, path in enumerate(sample_files[:3], 1):
+        q = shlex.quote(path)
+        cmds.append((f"Schedule file {i}",
+                     f"echo {q}; timeout 5 test -r {q} && echo 'readable' || echo 'NOT readable / missing'"))
+    return cmds
+
 
 def _step(steps, name, ok, detail, started):
     steps.append({
@@ -34,16 +65,22 @@ def _step(steps, name, ok, detail, started):
 
 
 def test_connection(username: str, password: str, host: str = BRAINIAC_HOST,
-                    port: int = BRAINIAC_PORT, timeout: int = 10) -> dict:
-    """Try DNS -> TCP -> SSH handshake -> login -> read-only commands.
+                    port: int = BRAINIAC_PORT, timeout: int = 10,
+                    sample_files=None) -> dict:
+    """Try DNS -> TCP -> SSH handshake -> login -> read-only commands
+    -> cron readiness checks.
 
-    Returns {"ok": bool, "steps": [...], "outputs": {label: text}}.
+    sample_files: full Linux paths of some of the user's .sas files, checked
+    for readability from Brainiac.
+    Returns {"ok": bool, "steps": [...], "outputs": {label: text},
+             "readiness": {label: text}}.
     Stops at the first failing step so the result shows exactly where it breaks.
     """
     import paramiko
 
-    steps, outputs = [], {}
-    result = {"ok": False, "host": host, "steps": steps, "outputs": outputs}
+    steps, outputs, readiness = [], {}, {}
+    result = {"ok": False, "host": host, "steps": steps, "outputs": outputs,
+              "readiness": readiness}
 
     # 1. DNS
     t = time.monotonic()
@@ -92,6 +129,13 @@ def test_connection(username: str, password: str, host: str = BRAINIAC_HOST,
         for label, cmd in _TEST_COMMANDS:
             outputs[label] = _run(transport, cmd, timeout)
         _step(steps, "Run read-only commands", True, f"{len(_TEST_COMMANDS)} command(s) ran", t)
+
+        # 6. Cron readiness checks (informational; never fail the test)
+        t = time.monotonic()
+        checks = _readiness_commands(sample_files or [])
+        for label, cmd in checks:
+            readiness[label] = _run(transport, cmd, timeout)
+        _step(steps, "Cron readiness checks", True, f"{len(checks)} check(s) ran", t)
         result["ok"] = True
         return result
     finally:
