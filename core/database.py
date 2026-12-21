@@ -65,6 +65,9 @@ def ensure_db_ready():
     # Import migration here to avoid circular imports
     from core.migration import run_migration
     run_migration()
+    # Off-server backup; restores automatically if the database started empty
+    from core.backup import start_backup_worker
+    start_backup_worker()
     _db_initialized = True
 
 

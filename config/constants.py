@@ -47,6 +47,22 @@ DB_PATH = DB_DIR / "scheduler.db"
 ENCRYPTION_KEY_ENV = "SCHEDULER_ENCRYPTION_KEY"
 
 # ============================================================================
+# BACKUP -- all users' schedules are copied to a private Posit Connect content
+# item so they survive server maintenance that wipes the local disk.
+# Set SCHEDULER_BACKUP_API_KEY (a Connect API key) in the app's Vars.
+# CONNECT_SERVER is provided automatically by Posit Connect.
+# ============================================================================
+BACKUP_API_KEY_ENV = "SCHEDULER_BACKUP_API_KEY"
+BACKUP_CONTENT_NAME = "recurring-scheduler-backup"
+
+# Lilly IDs that see the Admin tab (comma-separated override via env var)
+ADMIN_USERS = {
+    u.strip().lower()
+    for u in os.environ.get("SCHEDULER_ADMINS", "L041175").split(",")
+    if u.strip()
+}
+
+# ============================================================================
 # TIMEZONE -- Schedule times are entered in local time (IST).
 # On Posit Connect (UTC server), we need the offset to convert correctly.
 # Override via SCHEDULER_TZ_OFFSET_HOURS env var if needed.

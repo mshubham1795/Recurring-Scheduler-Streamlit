@@ -64,6 +64,7 @@ from ui.header import render_header
 from ui.schedule_tab import render as render_schedule_tab
 from ui.recurring_tab import render as render_recurring_tab
 from ui.inactive_tab import render as render_inactive_tab
+from ui.admin_tab import render as render_admin_tab, is_admin
 from ui.components import render_footer
 from core.database import ensure_db_ready
 from core.scheduler import ensure_scheduler_running
@@ -136,17 +137,24 @@ else:
     if HAS_AUTOREFRESH:
         st_autorefresh(interval=30000, limit=None, key="auto_refresh")
 
-    # Tab navigation
-    tab1, tab2, tab3 = st.tabs(["📅 Schedule", "🔄 Recurring Schedules", "⏸️ Inactive"])
+    # Tab navigation (Admin tab only for SCHEDULER_ADMINS)
+    tab_labels = ["📅 Schedule", "🔄 Recurring Schedules", "⏸️ Inactive"]
+    if is_admin():
+        tab_labels.append("🛡️ Admin")
+    tabs = st.tabs(tab_labels)
 
-    with tab1:
+    with tabs[0]:
         render_schedule_tab()
 
-    with tab2:
+    with tabs[1]:
         render_recurring_tab()
 
-    with tab3:
+    with tabs[2]:
         render_inactive_tab()
+
+    if is_admin():
+        with tabs[3]:
+            render_admin_tab()
 
     # Footer
     render_footer()

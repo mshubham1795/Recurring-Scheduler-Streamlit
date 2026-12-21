@@ -7,6 +7,7 @@ import logging
 from datetime import datetime
 
 from core.database import get_connection, transaction
+from core.backup import request_backup
 
 log = logging.getLogger("SASBackend")
 
@@ -92,6 +93,7 @@ def save_schedule(owner_id: int, sched: dict) -> int:
         now, now,
     ))
     conn.commit()
+    request_backup()
 
     row = conn.execute(
         "SELECT id FROM schedules WHERE owner_id = ? AND path = ? AND file = ? AND time = ?",
@@ -125,6 +127,7 @@ def update_schedule(schedule_id: int, updates: dict):
 
     conn.execute(f"UPDATE schedules SET {', '.join(fields)} WHERE id = ?", values)
     conn.commit()
+    request_backup()
 
 
 def deactivate_schedule(schedule_id: int):
@@ -142,6 +145,7 @@ def delete_schedule(schedule_id: int):
     conn = get_connection()
     conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
     conn.commit()
+    request_backup()
 
 
 # ============================================================================

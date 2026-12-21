@@ -13,6 +13,7 @@ import streamlit as st
 from core.database import get_connection
 from core.user_session import get_session_pool
 from core.persistence import log_execution
+from core.backup import request_backup
 from core.email_notify import send_session_expiry_notification
 from core.paths import to_linux
 from core.jobs import submit_job
@@ -104,6 +105,7 @@ def _scheduler_loop():
                                 (now.strftime("%Y-%m-%dT%H:%M:%S"), schedule_id)
                             )
                             conn.commit()
+                            request_backup()
                             log.info(f"[SCHED] Deactivated expired: {sched.get('file', '')} (end {end_date})")
                             continue
                     except Exception:

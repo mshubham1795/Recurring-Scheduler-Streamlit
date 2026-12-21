@@ -257,3 +257,64 @@ def create_schedule_export(schedules):
     wb.save(buffer)
     buffer.seek(0)
     return buffer
+
+
+# Admin backup workbook: one row per schedule, keyed by owner's Lilly ID
+ADMIN_BACKUP_HEADERS = ['User_ID', 'Study_Name', 'File_Path', 'File_Name', 'Start_Time',
+                        'Frequency', 'Days_of_Week', 'End_Date', 'Priority', 'Active']
+_ADMIN_BACKUP_KEYS = ['username', 'study', 'path', 'file', 'time',
+                      'freq', 'days', 'end_date', 'priority', 'active']
+
+
+def create_admin_backup_export(rows):
+    """Create a workbook of all users' schedules (from core.backup.export_schedules).
+
+    Returns:
+        BytesIO buffer containing the .xlsx file
+    """
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "All_Schedules"
+    ws.append(ADMIN_BACKUP_HEADERS)
+    for r in rows:
+        values = [r.get(k, "") for k in _ADMIN_BACKUP_KEYS]
+        values[-1] = "Yes" if r.get("active") else "No"
+        ws.append(values)
+
+    widths = [12, 15, 60, 30, 12, 12, 20, 15, 10, 8]
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+    buffer = BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    return buffer
+
+
+def parse_admin_backup(uploaded_file):
+    """Parse an admin backup workbook back into rows for core.backup.restore_schedules."""
+    wb = openpyxl.load_workbook(uploaded_file, data_only=True, read_only=True)
+    ws = wb[wb.sheetnames[0]]
+    rows = list(ws.iter_rows(values_only=True))
+    wb.close()
+    if not rows:
+        return []
+
+    headers = [str(c).strip().lower() if c else "" for c in rows[0]]
+    missing = [h for h in ADMIN_BACKUP_HEADERS[:5] if h.lower() not in headers]
+    if missing:
+        raise ValueError(f"Missing required columns: {', '.join(missing)}")
+
+    result = []
+    for row in rows[1:]:
+        if all(c is None for c in row):
+            continue
+        cells = {headers[i]: ("" if c is None else str(c).strip())
+                 for i, c in enumerate(row) if i < len(headers)}
+        rec = {key: cells.get(h.lower(), "")
+               for h, key in zip(ADMIN_BACKUP_HEADERS, _ADMIN_BACKUP_KEYS)}
+        rec["time"] = fix_time(rec["time"]) or ""
+        rec["end_date"] = fix_date(rec["end_date"]) or ""
+        rec["active"] = 0 if rec["active"].lower() in ("no", "0", "false") else 1
+        result.append(rec)
+    return result
