@@ -60,6 +60,11 @@ BACKUP_CONTENT_NAME = "recurring-scheduler-backup"
 # ============================================================================
 BRAINIAC_HOST = os.environ.get("SCHEDULER_BRAINIAC_HOST", "brainiac-cron-03")
 BRAINIAC_PORT = int(os.environ.get("SCHEDULER_BRAINIAC_PORT", "22"))
+# Same launch command CLUWE's own cron entries use on Brainiac
+BRAINIAC_SAS_LAUNCHER = os.environ.get("SCHEDULER_BRAINIAC_SAS", "/lrlhps/apps/sas/sas")
+BRAINIAC_APP_SERVER = os.environ.get("SCHEDULER_BRAINIAC_APPSERVER", "SASApp94L")
+# Schedule times are IST; cron entries use this zone via CRON_TZ
+CRON_TZ = os.environ.get("SCHEDULER_CRON_TZ", "Asia/Kolkata")
 
 # Lilly IDs that see the Admin tab (comma-separated override via env var)
 ADMIN_USERS = {
@@ -67,6 +72,15 @@ ADMIN_USERS = {
     for u in os.environ.get("SCHEDULER_ADMINS", "L041175").split(",")
     if u.strip()
 }
+
+# Lilly IDs who may switch their jobs to Brainiac cron (pilot).
+# Default: admins only. Set SCHEDULER_BRAINIAC_USERS="*" to offer it to everyone.
+_brainiac_users = os.environ.get("SCHEDULER_BRAINIAC_USERS", "").strip()
+BRAINIAC_ALL_USERS = _brainiac_users == "*"
+BRAINIAC_USERS = (
+    {u.strip().lower() for u in _brainiac_users.split(",") if u.strip()}
+    if _brainiac_users and not BRAINIAC_ALL_USERS else set(ADMIN_USERS)
+)
 
 # ============================================================================
 # TIMEZONE -- Schedule times are entered in local time (IST).

@@ -18,10 +18,10 @@
   },
   "files": {
     "app.py": {
-      "checksum": "bfbb9f54aa13d7debd96937f43dcfa5d"
+      "checksum": "532ed8da5091afe8dce1a4d8f861d443"
     },
     "DEPLOY.md": {
-      "checksum": "488db78de15ffc52075aed64ecf555bd"
+      "checksum": "7b62f5643bb5de0f45959c47e7c037d8"
     },
     "requirements.txt": {
       "checksum": "11f7e5addc853040fd2548bfba4ff98c"
@@ -30,7 +30,7 @@
       "checksum": "6da283964a3bd9b973be3091bb5480be"
     },
     "config/constants.py": {
-      "checksum": "8c3185010f5fbb8be9d0e5de75a09acd"
+      "checksum": "77daed6b01b83f91b3904699b04b3913"
     },
     "config/__init__.py": {
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
@@ -66,7 +66,7 @@
       "checksum": "844800662e6f73eeabaa3e4ff49c9107"
     },
     "core/scheduler.py": {
-      "checksum": "9cb6a2bb7a57202eadbf507d48d31d89"
+      "checksum": "7a6555e9a4b7c92eb7b06b358b8d6b1e"
     },
     "core/session_persist.py": {
       "checksum": "291c5a0ae041924e426629974df91df0"
@@ -90,10 +90,10 @@
       "checksum": "22bfe07320a91787e308d240168d7936"
     },
     "ui/login.py": {
-      "checksum": "fb6992674235e9d0b3338e7082144ac7"
+      "checksum": "3d3200e96a8f7c8eec6406f63922cbcb"
     },
     "ui/recurring_tab.py": {
-      "checksum": "2255f988aed02334d39a062b90a1647d"
+      "checksum": "dfb6fcec2aa011796f1383899a9df414"
     },
     "ui/schedule_tab.py": {
       "checksum": "5403ccb05491ea79a63b028a0ef56bcf"
@@ -117,16 +117,22 @@
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
     },
     "data/schema.sql": {
-      "checksum": "e381baf18a6f06805fa51a79fb5e2cf0"
+      "checksum": "e10f1a37949030a05953d6f94a7adc26"
     },
     "core/backup.py": {
-      "checksum": "ee2f1ff5f4497ec360f5d016102f6940"
+      "checksum": "b2093a4845d4214f0984895b8820d335"
     },
     "ui/admin_tab.py": {
-      "checksum": "4c863d1e0972ba2ed7668ff0f2a9f6c8"
+      "checksum": "f50d71400d581e3154bf098ecf76c429"
     },
     "core/brainiac.py": {
-      "checksum": "23d405999348bfb432e5c29e2ca526d2"
+      "checksum": "a87f0fed239812b7296ecf9c19ef6403"
+    },
+    "core/brainiac_cron.py": {
+      "checksum": "e1913df1074fbb7fd5370ffae19c4979"
+    },
+    "ui/brainiac_panel.py": {
+      "checksum": "8b77ad1fc071504bed64ab5a13d2ca0d"
     }
   },
   "packages": {

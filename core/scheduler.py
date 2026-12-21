@@ -80,13 +80,16 @@ def _scheduler_loop():
             now = _now_local()
             today_str = now.strftime("%Y%m%d")
 
-            # Query all active schedules from database (across all users)
+            # Query all active schedules from database (across all users).
+            # Users who switched to Brainiac cron are skipped: their crontab
+            # runs the jobs, so submitting via CLUWE too would run them twice.
             conn = get_connection()
             rows = conn.execute("""
                 SELECT s.*, u.username
                 FROM schedules s
                 JOIN users u ON s.owner_id = u.id
-                WHERE s.active = 1
+                LEFT JOIN user_settings us ON us.user_id = s.owner_id
+                WHERE s.active = 1 AND COALESCE(us.run_via, 'cluwe') = 'cluwe'
             """).fetchall()
 
             for row in rows:

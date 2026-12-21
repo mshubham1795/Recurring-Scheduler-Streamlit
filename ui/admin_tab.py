@@ -96,6 +96,108 @@ def render():
 
     st.divider()
     _render_brainiac_test()
+    st.divider()
+    _render_live_test()
+
+
+def _render_live_test():
+    """Step 3: add ONE cron entry, let it run, verify, then remove it."""
+    from core import brainiac_cron as bc
+
+    me = st.session_state.get("auth_user", "").strip()
+    st.markdown("#### Brainiac Cron: One-Time Live Test")
+    st.caption("Adds a single entry to **your** crontab that runs the program once, a few minutes "
+               "from now, through the same launcher CLUWE uses. Lines outside the app's block "
+               "(including CLUWE's) are verified unchanged; the crontab is backed up to "
+               "~/.recurring_scheduler/backups first. Your schedules and CLUWE submissions "
+               "are not affected.")
+
+    test = st.session_state.get("brainiac_live_test")
+    if not test:
+        files = _my_schedule_files(me)
+        with st.form("brainiac_live_install", clear_on_submit=True):
+            path = st.text_input("Program to run once (full Linux path)",
+                                 value=files[0] if files else "",
+                                 help="Pick a harmless program: it really runs on the SAS Grid.")
+            c1, c2 = st.columns([1, 2])
+            with c1:
+                minutes = st.number_input("Run in (minutes)", min_value=2, max_value=30, value=3)
+            with c2:
+                password = st.text_input(f"Password for {me}", type="password")
+            go = st.form_submit_button("🧪 Install test entry", type="primary")
+        if go:
+            if not password or not path.strip():
+                st.error("Enter the program path and your password.")
+                return
+            try:
+                with st.spinner("Installing test entry on Brainiac..."):
+                    st.session_state["brainiac_live_test"] = bc.install_test_job(
+                        me, password, path.strip(), int(minutes))
+                st.session_state.pop("brainiac_live_result", None)
+            except Exception as e:
+                st.error(f"Could not install the test entry: {e}")
+                return
+            finally:
+                del password
+            st.rerun()
+        return
+
+    st.info(f"Test entry installed. It runs **{test['path']}** at **{test['run_at']}**. "
+            f"Wait until after that time (plus the job's run time), then check the result. "
+            f"You should also get an email.")
+    st.code(test["line"], language="text")
+
+    with st.form("brainiac_live_check", clear_on_submit=True):
+        password = st.text_input(f"Password for {me}", type="password")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            check = st.form_submit_button("🔍 Check result", type="primary")
+        with c2:
+            finish = st.form_submit_button("🧹 Check & remove test entry")
+        with c3:
+            forget = st.form_submit_button("Forget this test")
+    if forget:
+        st.session_state.pop("brainiac_live_test", None)
+        st.session_state.pop("brainiac_live_result", None)
+        st.rerun()
+    if check or finish:
+        if not password:
+            st.error("Enter your password.")
+            return
+        try:
+            with st.spinner("Reading results from Brainiac..."):
+                st.session_state["brainiac_live_result"] = bc.check_test_job(
+                    me, password, test, remove=finish)
+        except Exception as e:
+            st.error(f"Check failed: {e}")
+        finally:
+            del password
+
+    res = st.session_state.get("brainiac_live_result")
+    if not res:
+        return
+    if res["others_unchanged"]:
+        st.success("✅ All crontab lines outside the app's block (including CLUWE's) are unchanged.")
+    else:
+        st.error("❌ Lines outside the app's block differ from before the test. Check `crontab -l` "
+                 "and the backups in ~/.recurring_scheduler/backups.")
+    if res["runs"]:
+        for r in res["runs"]:
+            icon = {"SUCCESS": "✅", "WARNING": "⚠️", "SUBMITTED": "🟡"}.get(r["status"], "❌")
+            st.markdown(f"{icon} **{r['status']}** at {r['stamp']} IST, {r['duration']}s, "
+                        f"exit {r['rc']}: `{r['detail']}`")
+    elif res["running"]:
+        st.info("⏳ The job is running now. Check again in a minute.")
+    else:
+        st.warning("No result yet. If the scheduled time has passed, check again shortly.")
+    if res["removed"]:
+        st.success("🧹 Test entry removed.")
+        st.session_state.pop("brainiac_live_test", None)
+    elif res["block_present"]:
+        st.caption("The test entry is still in your crontab (it only runs once on that date).")
+    with st.expander("Launcher output and current crontab"):
+        st.code(res["output"], language="text")
+        st.code(res["crontab"], language="text")
 
 
 def _render_brainiac_test():
@@ -103,8 +205,8 @@ def _render_brainiac_test():
     st.markdown("#### Test Brainiac Connection")
     st.caption(f"Checks whether Posit Connect can SSH to **{BRAINIAC_HOST}**, then runs read-only "
                f"readiness checks for cron scheduling (cron access, time zone, /lillyce mount, "
-               f"SAS launcher, your crontab). Changes nothing; the password "
-               f"is used for this one login and never stored.")
+               f"SAS launcher and its sas.pl wrapper, your crontab, where CLUWE's cron jobs write "
+               f"their logs). Changes nothing; the password is used for this one login and never stored.")
 
     with st.form("brainiac_test_form", clear_on_submit=True):
         c1, c2 = st.columns(2)

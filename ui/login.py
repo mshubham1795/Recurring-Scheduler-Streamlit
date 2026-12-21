@@ -59,6 +59,12 @@ def render_login_page():
                             username.strip(), state.user_id, state.cluwe_session
                         )
                         st.query_params["session_token"] = token
+                        # Brainiac cron users: refresh their crontab now, while
+                        # the password is in hand (it is not kept afterwards)
+                        from core import brainiac_cron
+                        if (brainiac_cron.can_use_brainiac(username.strip())
+                                and brainiac_cron.get_settings(state.user_id)["run_via"] == "brainiac"):
+                            brainiac_cron.sync_in_background(username.strip(), password, state.user_id)
                         st.toast(f"Connected as {username.strip()}")
                         st.rerun()
                     else:

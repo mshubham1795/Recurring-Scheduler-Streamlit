@@ -1,7 +1,9 @@
 """
-SSH connectivity test from the app server to the Brainiac cron host.
-Read-only: runs a few informational commands and changes nothing.
-The password is used for this one login only and is never stored.
+SSH access from the app server to the Brainiac cron host.
+
+test_connection(): read-only connectivity + readiness test (changes nothing).
+BrainiacSSH: a logged-in session used by core.brainiac_cron to manage the
+user's own crontab. Passwords are used for one login and never stored.
 """
 import time
 import shlex
@@ -41,6 +43,16 @@ _READINESS_COMMANDS = [
     ("SAS / Grid tools", "for c in sas sasgsub bsub qsub; do "
                          "printf '%s: ' $c; command -v $c || echo 'not on PATH'; done"),
     ("Current crontab", "crontab -l 2>&1"),
+    # How the launcher's Perl wrapper handles logs / email / the app server
+    ("sas.pl wrapper", "P=/lrlhps/apps/pi/bin/prd/sas.pl; ls -l $P 2>&1; "
+                       "echo \"lines: $(wc -l < $P 2>/dev/null)\"; sed -n '1,200p' $P 2>&1"),
+    ("sas.pl log/mail options", "grep -niE 'log|mail|appserver|getopt|usage|sasgsub|qsub|batch|sysin|print' "
+                                "/lrlhps/apps/pi/bin/prd/sas.pl 2>&1 | head -100"),
+    # Where CLUWE's existing cron jobs leave their SAS logs
+    ("CLUWE cron job logs",
+     "crontab -l 2>/dev/null | grep -o \"/lillyce[^ ']*[.]sas\" | sort -u | "
+     "while read -r p; do echo \"$p\"; timeout 5 ls -l \"${p%.sas}.log\" \"${p%.sas}.lst\" 2>&1; done; "
+     "echo '-- newest .log files in home --'; ls -lt \"$HOME\"/*.log 2>/dev/null | head -5"),
 ]
 
 
@@ -181,6 +193,75 @@ def _login(transport, username, password) -> str:
     if not errors:
         return f"Server offers no password login (allowed: {', '.join(allowed)})"
     return "Login rejected -- check the password, or the server needs MFA/Kerberos. " + "; ".join(errors)
+
+
+class BrainiacError(RuntimeError):
+    """A Brainiac login or remote command failed."""
+
+
+class BrainiacSSH:
+    """One logged-in SSH session to Brainiac. Use as a context manager:
+
+        with BrainiacSSH(user, password) as ssh:
+            rc, out = ssh.run("crontab -l")
+    """
+
+    def __init__(self, username: str, password: str, host: str = BRAINIAC_HOST,
+                 port: int = BRAINIAC_PORT, timeout: int = 15):
+        import paramiko
+
+        self.timeout = timeout
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+        except Exception as e:
+            raise BrainiacError(f"Cannot reach {host}:{port}: {e}") from None
+        self.transport = None
+        try:
+            self.transport = paramiko.Transport(sock)
+            self.transport.banner_timeout = timeout
+            self.transport.start_client(timeout=timeout)
+            method = _login(self.transport, username, password)
+        except Exception as e:
+            self.close()
+            sock.close()
+            raise BrainiacError(f"SSH to {host} failed: {type(e).__name__}: {e}") from None
+        if not self.transport.is_authenticated():
+            self.close()
+            raise BrainiacError(f"Brainiac login failed: {method}")
+
+    def run(self, cmd: str, stdin=None, timeout: int = None, check: bool = False):
+        """Run one command; optional stdin (str/bytes). Returns (exit_code, output)."""
+        chan = self.transport.open_session(timeout=self.timeout)
+        try:
+            chan.settimeout(timeout or self.timeout)
+            chan.set_combine_stderr(True)
+            chan.exec_command(cmd)
+            if stdin is not None:
+                chan.sendall(stdin.encode("utf-8") if isinstance(stdin, str) else stdin)
+                chan.shutdown_write()
+            chunks = []
+            while True:
+                data = chan.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+            rc = chan.recv_exit_status()
+        finally:
+            chan.close()
+        out = b"".join(chunks).decode("utf-8", errors="replace")
+        if check and rc != 0:
+            raise BrainiacError(f"Command failed on Brainiac (exit {rc}): {out.strip()[:300]}")
+        return rc, out
+
+    def close(self):
+        if self.transport:
+            self.transport.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 def _run(transport, cmd, timeout) -> str:

@@ -23,7 +23,9 @@ def render():
         return
 
     # Session health check — warn if the background scheduler has no session
-    if owner_id:
+    # (not relevant when the user's jobs run from their Brainiac crontab)
+    from core.brainiac_cron import get_settings
+    if owner_id and get_settings(owner_id)["run_via"] != "brainiac":
         pool = get_session_pool()
         pool_session = pool.get_session(owner_id)
         if not pool_session:

@@ -44,6 +44,18 @@ CREATE TABLE IF NOT EXISTS execution_log (
     executed_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Per-user options. run_via: 'cluwe' (app submits via CLUWE) or
+-- 'brainiac' (jobs run from the user's own crontab on Brainiac)
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id         INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    run_via         TEXT NOT NULL DEFAULT 'cluwe',
+    synced_entries  TEXT NOT NULL DEFAULT '[]',
+    last_sync_at    TEXT DEFAULT '',
+    last_sync_ok    INTEGER NOT NULL DEFAULT 0,
+    last_sync_msg   TEXT DEFAULT '',
+    history_until   TEXT DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_schedules_active ON schedules(active, owner_id);
 CREATE INDEX IF NOT EXISTS idx_schedules_owner ON schedules(owner_id);
 CREATE INDEX IF NOT EXISTS idx_exec_log_owner ON execution_log(owner_id, executed_at);

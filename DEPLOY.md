@@ -27,6 +27,27 @@ recurring schedules to resume.
 | `SCHEDULER_BACKUP_API_KEY` | Recommended | Posit Connect API key. Every schedule change is backed up (keyed by Lilly ID) to a private Connect content item "recurring-scheduler-backup"; if the app starts with an empty database it restores automatically. |
 | `SCHEDULER_ADMINS` | Optional | Comma-separated Lilly IDs that see the Admin tab. Default: `L041175`. |
 | `SCHEDULER_CLUWE_BASE` | Optional | Override CLUWE base URL. Default: `https://cluwe.am.lilly.com` |
+| `SCHEDULER_BRAINIAC_USERS` | Optional | Lilly IDs who may switch their schedules to Brainiac cron (comma-separated, or `*` for everyone). Default: admins only. |
+| `SCHEDULER_BRAINIAC_HOST` | Optional | Brainiac cron host. Default: `brainiac-cron-03` |
+| `SCHEDULER_BRAINIAC_APPSERVER` | Optional | `--appServer` passed to the SAS launcher. Default: `SASApp94L` (same as CLUWE's cron entries) |
+
+## Brainiac Cron (optional, per user)
+
+By default the app submits recurring jobs through CLUWE. Users allowed by
+`SCHEDULER_BRAINIAC_USERS` can instead **switch to Brainiac cron** in the panel
+above the tabs. The app then SSHes to Brainiac as that user and writes a
+`# BEGIN RecurringScheduler` ... `# END RecurringScheduler` block at the end of
+their crontab (times in IST via `CRON_TZ`). Nothing outside that block —
+including CLUWE's own `CLUWE_JOB_SCHEDULER` block — is changed; the crontab is
+backed up to `~/.recurring_scheduler/backups` before every write and verified
+after. Each run goes through `~/.recurring_scheduler/run_job.sh`, which calls
+`/lrlhps/apps/sas/sas --appServer SASApp94L <file>`, checks the SAS log, emails
+the user and records the result for the app's history.
+
+The crontab syncs when the user logs in, or when they click *Update Brainiac
+crontab* after changing schedules. Passwords are never stored. While a user is
+on Brainiac, the app's CLUWE scheduler skips their schedules so nothing runs
+twice; *Switch back to CLUWE* removes the block and resumes CLUWE submission.
 
 ## Deployment Steps
 

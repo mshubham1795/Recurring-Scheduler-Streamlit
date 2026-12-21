@@ -203,7 +203,9 @@ def backup_now() -> int:
     rows = export_schedules()
 
     stamp = _now_str()
-    payload = json.dumps({"version": 1, "created_at": stamp, "schedules": rows},
+    from core.brainiac_cron import brainiac_usernames
+    payload = json.dumps({"version": 1, "created_at": stamp, "schedules": rows,
+                          "brainiac_users": brainiac_usernames()},
                          indent=1).encode("utf-8")
 
     guid = _get_content_guid(create=True)
@@ -237,7 +239,9 @@ def request_backup():
 # ============================================================================
 
 def fetch_latest_backup():
-    """Download the newest snapshot from Connect. Returns rows, or None if none exists."""
+    """Download the newest snapshot from Connect. Returns rows, or None if none exists.
+    Users whose jobs run via Brainiac cron are re-marked as such, so CLUWE
+    does not also submit jobs their crontab still runs."""
     guid = _get_content_guid()
     if not guid:
         return None
@@ -250,6 +254,8 @@ def fetch_latest_backup():
         member = tar.extractfile(BACKUP_FILE)
         data = json.loads(member.read().decode("utf-8"))
     _status["remote_backup_at"] = data.get("created_at", "")
+    from core.brainiac_cron import restore_brainiac_users
+    restore_brainiac_users(data.get("brainiac_users", []))
     return data.get("schedules", [])
 
 

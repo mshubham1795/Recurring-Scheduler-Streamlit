@@ -65,6 +65,7 @@ from ui.schedule_tab import render as render_schedule_tab
 from ui.recurring_tab import render as render_recurring_tab
 from ui.inactive_tab import render as render_inactive_tab
 from ui.admin_tab import render as render_admin_tab, is_admin
+from ui.brainiac_panel import render as render_brainiac_panel
 from ui.components import render_footer
 from core.database import ensure_db_ready
 from core.scheduler import ensure_scheduler_running
@@ -136,6 +137,9 @@ else:
     # Auto-refresh every 30 seconds for job status polling
     if HAS_AUTOREFRESH:
         st_autorefresh(interval=30000, limit=None, key="auto_refresh")
+
+    # CLUWE vs Brainiac cron choice (pilot users only)
+    render_brainiac_panel()
 
     # Tab navigation (Admin tab only for SCHEDULER_ADMINS)
     tab_labels = ["📅 Schedule", "🔄 Recurring Schedules", "⏸️ Inactive"]
