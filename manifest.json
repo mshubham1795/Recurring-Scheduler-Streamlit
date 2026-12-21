@@ -123,13 +123,13 @@
       "checksum": "b2093a4845d4214f0984895b8820d335"
     },
     "ui/admin_tab.py": {
-      "checksum": "f50d71400d581e3154bf098ecf76c429"
+      "checksum": "d2ba49b39633ff83e755689899760aa2"
     },
     "core/brainiac.py": {
-      "checksum": "a87f0fed239812b7296ecf9c19ef6403"
+      "checksum": "ab0022892e4c7f209b38fda58dc92711"
     },
     "core/brainiac_cron.py": {
-      "checksum": "e1913df1074fbb7fd5370ffae19c4979"
+      "checksum": "558beac9390b9dbc9c926d0afdfff7bb"
     },
     "ui/brainiac_panel.py": {
       "checksum": "8b77ad1fc071504bed64ab5a13d2ca0d"

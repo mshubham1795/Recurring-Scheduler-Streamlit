@@ -103,6 +103,7 @@ def render():
 def _render_live_test():
     """Step 3: add ONE cron entry, let it run, verify, then remove it."""
     from core import brainiac_cron as bc
+    from core.brainiac import describe_error
 
     me = st.session_state.get("auth_user", "").strip()
     st.markdown("#### Brainiac Cron: One-Time Live Test")
@@ -135,7 +136,7 @@ def _render_live_test():
                         me, password, path.strip(), int(minutes))
                 st.session_state.pop("brainiac_live_result", None)
             except Exception as e:
-                st.error(f"Could not install the test entry: {e}")
+                st.error(f"Could not install the test entry: {describe_error(e)}")
                 return
             finally:
                 del password
@@ -169,7 +170,7 @@ def _render_live_test():
                 st.session_state["brainiac_live_result"] = bc.check_test_job(
                     me, password, test, remove=finish)
         except Exception as e:
-            st.error(f"Check failed: {e}")
+            st.error(f"Check failed: {describe_error(e)}")
         finally:
             del password
 

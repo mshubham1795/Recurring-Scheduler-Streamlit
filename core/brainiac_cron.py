@@ -36,7 +36,7 @@ from config.constants import (BRAINIAC_SAS_LAUNCHER, BRAINIAC_APP_SERVER, CRON_T
                               TZ_OFFSET_HOURS, BRAINIAC_USERS, BRAINIAC_ALL_USERS)
 from core.database import get_connection
 from core.paths import to_linux
-from core.brainiac import BrainiacSSH, BrainiacError
+from core.brainiac import BrainiacSSH, BrainiacError, describe_error
 
 log = logging.getLogger("SASBackend")
 
@@ -315,12 +315,17 @@ if [ ! -r "$SAS_FILE" ]; then
 fi
 
 touch "$MARK"
+# sas.pl writes the SAS log to the directory it starts in and waits for the
+# Grid job to finish (its default). Start in the program's folder so the log
+# lands beside the .sas file; fall back to $HOME like CLUWE's cron runs.
+if [ -w "$DIR" ]; then RUNDIR="$DIR"; else RUNDIR="$HOME"; fi
+cd "$RUNDIR" || cd "$HOME"
 __LAUNCHER__ --appServer __APPSERVER__ "$SAS_FILE" > "$OUT" 2>&1
 RC=$?
 
 # Find the SAS log written by this run
 LOG=""
-for cand in "$DIR/$NAME.log" "$HOME/$NAME.log" "$PWD/$NAME.log" \
+for cand in "$RUNDIR/$NAME.log" "$DIR/$NAME.log" "$HOME/$NAME.log" \
             $(grep -oE '/[^ "'"'"']+\.log' "$OUT" 2>/dev/null | sort -u); do
     if [ -f "$cand" ] && [ "$cand" -nt "$MARK" ]; then LOG="$cand"; break; fi
 done
@@ -395,7 +400,7 @@ def _read_crontab(ssh) -> str:
 
 
 def _system_tz(ssh) -> str:
-    _, out = ssh.run("tz=$(timedatectl show -p Timezone --value 2>/dev/null); "
+    _, out = ssh.run("tz=$(timeout 5 timedatectl show -p Timezone --value 2>/dev/null); "
                      "[ -n \"$tz\" ] || tz=$(readlink -f /etc/localtime | sed 's|^.*/zoneinfo/||'); "
                      "echo \"$tz\"")
     tz = out.strip().splitlines()[-1].strip() if out.strip() else ""
@@ -516,7 +521,7 @@ def sync_user(username: str, password: str, user_id: int, mode: str = None) -> d
             return {"ok": True, "message": msg, "entries": len(entries),
                     "problems": problems, "imported": imported}
         except Exception as e:
-            err = str(e) if isinstance(e, BrainiacError) else f"{type(e).__name__}: {e}"
+            err = describe_error(e)
             # Mode is left unchanged on failure so jobs never run twice or not at all
             _save_settings(user_id, last_sync_at=now, last_sync_ok=0, last_sync_msg=err[:500])
             log.warning(f"[BRAINIAC] Sync FAILED for {username}: {err}")
@@ -538,21 +543,34 @@ def sync_in_background(username: str, password: str, user_id: int):
 def install_test_job(username: str, password: str, path: str, minutes: int = 3) -> dict:
     """Add a single entry that runs `path` once, `minutes` from now (IST), in a
     separate TEST block. Returns details including a fingerprint of every line
-    outside the app's blocks, used afterwards to prove nothing else changed."""
-    at = _now_ist() + timedelta(minutes=max(2, minutes))
-    today = at.strftime("%Y-%m-%d")
-    cmd = (f'/bin/bash -l "{HELPER}" TEST {shlex.quote(path)} {today} '
-           f'# {TEST_TAG}').replace("%", r"\%")
-    line = f"{at.minute} {at.hour} {at.day} {at.month} * {cmd}"
-    with BrainiacSSH(username, password) as ssh:
-        _install_helper(ssh)
-        _, readable = ssh.run(f"timeout 5 test -r {shlex.quote(path)} && echo yes || echo no")
-        if readable.strip() != "yes":
-            raise BrainiacError(f"{path} is missing or not readable on Brainiac")
-        current = _read_crontab(ssh)
-        new = build_crontab(current, TEST_TAG, [line], _system_tz(ssh),
-                            "one-time test by the Recurring Scheduler app")
-        _write_crontab(ssh, current, new)
+    outside the app's blocks, used afterwards to prove nothing else changed.
+    Errors name the stage that failed."""
+    stage = "connecting to Brainiac"
+    try:
+        with BrainiacSSH(username, password) as ssh:
+            stage = "installing the helper script"
+            _install_helper(ssh)
+            stage = "checking the program file"
+            _, readable = ssh.run(f"timeout 5 test -r {shlex.quote(path)} && echo yes || echo no")
+            if readable.strip() != "yes":
+                raise BrainiacError(f"{path} is missing or not readable on Brainiac")
+            stage = "reading the crontab"
+            current = _read_crontab(ssh)
+            stage = "reading Brainiac's time zone"
+            system_tz = _system_tz(ssh)
+            # Time is taken after the slow steps so the entry is still in the future
+            at = _now_ist() + timedelta(minutes=max(2, minutes))
+            cmd = (f'/bin/bash -l "{HELPER}" TEST {shlex.quote(path)} {at:%Y-%m-%d} '
+                   f'# {TEST_TAG}').replace("%", r"\%")
+            line = f"{at.minute} {at.hour} {at.day} {at.month} * {cmd}"
+            stage = "building the new crontab"
+            new = build_crontab(current, TEST_TAG, [line], system_tz,
+                                "one-time test by the Recurring Scheduler app")
+            stage = "writing the crontab"
+            _write_crontab(ssh, current, new)
+    except Exception as e:
+        log.warning(f"[BRAINIAC] Test install failed while {stage}: {describe_error(e)}")
+        raise BrainiacError(f"Failed while {stage}: {describe_error(e)}") from None
     return {"run_at": at.strftime("%Y-%m-%d %H:%M IST"), "line": line, "path": path,
             "installed_at": _now_ist().strftime("%Y-%m-%dT%H:%M:%S"),
             "fingerprint": _fingerprint(current)}

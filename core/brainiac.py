@@ -199,6 +199,22 @@ class BrainiacError(RuntimeError):
     """A Brainiac login or remote command failed."""
 
 
+def _short(cmd: str) -> str:
+    """Command text for error messages (base64 payloads elided)."""
+    import re
+    cmd = re.sub(r"printf '%s' '[A-Za-z0-9+/=]{40,}' \| base64 -d \| \{ ", "<data> | ", cmd)
+    cmd = " ".join(cmd.split())
+    return cmd if len(cmd) <= 160 else cmd[:157] + "..."
+
+
+def describe_error(e: Exception) -> str:
+    """Readable text for any exception (some, like timeouts, have no message)."""
+    text = str(e).strip()
+    if isinstance(e, BrainiacError) and text:
+        return text
+    return f"{type(e).__name__}: {text}" if text else type(e).__name__
+
+
 class BrainiacSSH:
     """One logged-in SSH session to Brainiac. Use as a context manager:
 
@@ -230,15 +246,24 @@ class BrainiacSSH:
             raise BrainiacError(f"Brainiac login failed: {method}")
 
     def run(self, cmd: str, stdin=None, timeout: int = None, check: bool = False):
-        """Run one command; optional stdin (str/bytes). Returns (exit_code, output)."""
-        chan = self.transport.open_session(timeout=self.timeout)
+        """Run one command; optional stdin (str/bytes). Returns (exit_code, output).
+
+        stdin is sent base64-encoded inside the command itself rather than over
+        the channel, so nothing depends on the remote side seeing an EOF."""
+        if stdin is not None:
+            import base64
+            data = stdin.encode("utf-8") if isinstance(stdin, str) else stdin
+            b64 = base64.b64encode(data).decode("ascii")
+            cmd = f"printf '%s' '{b64}' | base64 -d | {{ {cmd}\n}}"
+        limit = timeout or self.timeout
         try:
-            chan.settimeout(timeout or self.timeout)
+            chan = self.transport.open_session(timeout=self.timeout)
+        except Exception as e:
+            raise BrainiacError(f"Could not open an SSH channel: {type(e).__name__}: {e}") from None
+        try:
+            chan.settimeout(limit)
             chan.set_combine_stderr(True)
             chan.exec_command(cmd)
-            if stdin is not None:
-                chan.sendall(stdin.encode("utf-8") if isinstance(stdin, str) else stdin)
-                chan.shutdown_write()
             chunks = []
             while True:
                 data = chan.recv(65536)
@@ -246,11 +271,15 @@ class BrainiacSSH:
                     break
                 chunks.append(data)
             rc = chan.recv_exit_status()
+        except socket.timeout:
+            raise BrainiacError(f"Timed out after {limit}s running on Brainiac: "
+                                f"{_short(cmd)}") from None
         finally:
             chan.close()
         out = b"".join(chunks).decode("utf-8", errors="replace")
         if check and rc != 0:
-            raise BrainiacError(f"Command failed on Brainiac (exit {rc}): {out.strip()[:300]}")
+            raise BrainiacError(f"Command failed on Brainiac (exit {rc}): {_short(cmd)} -> "
+                                f"{out.strip()[:300] or '(no output)'}")
         return rc, out
 
     def close(self):
