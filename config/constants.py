@@ -55,6 +55,12 @@ ENCRYPTION_KEY_ENV = "SCHEDULER_ENCRYPTION_KEY"
 BACKUP_API_KEY_ENV = "SCHEDULER_BACKUP_API_KEY"
 BACKUP_CONTENT_NAME = "recurring-scheduler-backup"
 
+# ============================================================================
+# BRAINIAC -- cron host reached over SSH (connection test for now)
+# ============================================================================
+BRAINIAC_HOST = os.environ.get("SCHEDULER_BRAINIAC_HOST", "brainiac-cron-03")
+BRAINIAC_PORT = int(os.environ.get("SCHEDULER_BRAINIAC_PORT", "22"))
+
 # Lilly IDs that see the Admin tab (comma-separated override via env var)
 ADMIN_USERS = {
     u.strip().lower()
