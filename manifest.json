@@ -21,7 +21,7 @@
       "checksum": "532ed8da5091afe8dce1a4d8f861d443"
     },
     "DEPLOY.md": {
-      "checksum": "3a63d9587c51782df5d3014c2d3f7645"
+      "checksum": "73d56e210ab4ecaaf0611f3588b6cfde"
     },
     "requirements.txt": {
       "checksum": "11f7e5addc853040fd2548bfba4ff98c"
@@ -30,7 +30,7 @@
       "checksum": "6da283964a3bd9b973be3091bb5480be"
     },
     "config/constants.py": {
-      "checksum": "bf5e3ad4dc5757ff925a8d4311e3f6f2"
+      "checksum": "4e3bbb19600f038b217b1b84a3820916"
     },
     "config/__init__.py": {
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"

@@ -23,7 +23,7 @@ recurring schedules to resume.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `SCHEDULER_DATA_DIR` | Optional | Directory for SQLite database. Default: `./data/`. Must be writable and persistent across deploys. |
+| `SCHEDULER_DATA_DIR` | Optional | Directory for SQLite database. Default: `./data/`. Must be writable and persistent across deploys. `~` means the home of the account the app runs as (e.g. `~/.scheduler_data_test` for a test copy); your own `/home/<id>` is usually not writable by Connect. |
 | `SCHEDULER_BACKUP_API_KEY` | Recommended | Posit Connect API key. Every schedule change is backed up (keyed by Lilly ID) to a private Connect content item "recurring-scheduler-backup"; if the app starts with an empty database it restores automatically. |
 | `SCHEDULER_ADMINS` | Optional | Comma-separated Lilly IDs that see the Admin tab. Default: `L041175`. |
 | `SCHEDULER_CLUWE_BASE` | Optional | Override CLUWE base URL. Default: `https://cluwe.am.lilly.com` |

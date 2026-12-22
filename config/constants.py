@@ -42,7 +42,8 @@ if IS_POSIT_CONNECT:
     _default_db_dir = str(Path.home() / ".scheduler_data")
 else:
     _default_db_dir = str(APP_DIR / "data")
-DB_DIR = Path(os.environ.get("SCHEDULER_DATA_DIR", _default_db_dir))
+# "~" = home of the account the app runs as (on Connect: the service account)
+DB_DIR = Path(os.environ.get("SCHEDULER_DATA_DIR", _default_db_dir)).expanduser()
 DB_PATH = DB_DIR / "scheduler.db"
 ENCRYPTION_KEY_ENV = "SCHEDULER_ENCRYPTION_KEY"
 
