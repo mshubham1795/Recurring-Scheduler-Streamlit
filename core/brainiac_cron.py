@@ -42,6 +42,7 @@ log = logging.getLogger("SASBackend")
 
 BLOCK_TAG = "RecurringScheduler"
 TEST_TAG = "RecurringScheduler-TEST"
+CUSTOM_TAG = "RecurringScheduler-CUSTOM"     # hand-added jobs (Admin tab); not tied to CLUWE
 APP_DIR = "$HOME/.recurring_scheduler"            # expanded by the remote shell
 HELPER = f"{APP_DIR}/run_job.sh"
 _USER_TZ = timezone(timedelta(hours=TZ_OFFSET_HOURS))
@@ -250,23 +251,26 @@ def _tz_before(lines, system_tz):
     return tz
 
 
-def build_crontab(current: str, tag: str, entries: list, system_tz: str, title: str) -> str:
-    """Replace (or remove, if no entries) the managed block; keep all else."""
+def build_crontab(current: str, tag: str, entries: list, system_tz: str, title: str,
+                  block_tz: str = CRON_TZ) -> str:
+    """Replace (or remove, if no entries) the managed block; keep all else.
+    block_tz=None: the entries carry their own CRON_TZ lines."""
     outside, _ = _split_block(current, tag)
     new = list(outside)
     if entries:
         reset_tz = _tz_before(outside, system_tz)
         if new:
             new.append("")
-        new += [f"{_begin(tag)} {title}", f"CRON_TZ={CRON_TZ}", *entries,
-                f"CRON_TZ={reset_tz}", _end(tag)]
+        new += [f"{_begin(tag)} {title}", *([f"CRON_TZ={block_tz}"] if block_tz else []),
+                *entries, f"CRON_TZ={reset_tz}", _end(tag)]
     return ("\n".join(new) + "\n") if new else ""
 
 
 def _outside_all(text):
     """Lines outside every app-managed block -- must never change."""
-    lines, _ = _split_block(text, BLOCK_TAG)
-    lines, _ = _split_block("\n".join(lines), TEST_TAG)
+    lines = text.splitlines()
+    for tag in (BLOCK_TAG, TEST_TAG, CUSTOM_TAG):
+        lines, _ = _split_block("\n".join(lines), tag)
     return lines
 
 
@@ -320,14 +324,18 @@ touch "$MARK"
 # lands beside the .sas file; fall back to $HOME like CLUWE's cron runs.
 if [ -w "$DIR" ]; then RUNDIR="$DIR"; else RUNDIR="$HOME"; fi
 cd "$RUNDIR" || cd "$HOME"
-__LAUNCHER__ --appServer __APPSERVER__ "$SAS_FILE" > "$OUT" 2>&1
+echo "# run_job.sh: cwd=$(pwd) started=$STAMP" > "$OUT"
+__LAUNCHER__ ${RS_VERBOSE:+--verbose} --appServer __APPSERVER__ "$SAS_FILE" >> "$OUT" 2>&1
 RC=$?
 
-# Find the SAS log written by this run
+# Find the SAS log written by this run. Files on different NFS servers can
+# have skewed clocks, so accept anything modified since 2 minutes before start.
 LOG=""
 for cand in "$RUNDIR/$NAME.log" "$DIR/$NAME.log" "$HOME/$NAME.log" \
             $(grep -oE '/[^ "'"'"']+\.log' "$OUT" 2>/dev/null | sort -u); do
-    if [ -f "$cand" ] && [ "$cand" -nt "$MARK" ]; then LOG="$cand"; break; fi
+    if [ -f "$cand" ] && [ "$(stat -c %Y "$cand" 2>/dev/null || echo 0)" -ge $(( START - 120 )) ]; then
+        LOG="$cand"; break
+    fi
 done
 rm -f "$MARK"
 
@@ -347,12 +355,13 @@ elif [ -z "$LOG" ]; then
 else
     STATUS=SUCCESS; SUBJ="Execution Completed Successfully"; DETAIL="exit 0"
 fi
-record "$STATUS" "$RC" "$DETAIL${LOG:+; log $LOG}"
+record "$STATUS" "$RC" "$DETAIL${LOG:+; log $LOG}; ran in $RUNDIR"
 
 BODY="Program:  $SAS_FILE
 Started:  $STAMP IST on $(hostname -s) (Brainiac cron)
 Duration: $(( $(date +%s) - START ))s
 Exit:     $RC
+Ran in:   $RUNDIR
 SAS log:  ${LOG:-not found}"
 [ -n "$ERRS" ] && BODY="$BODY
 
@@ -560,7 +569,7 @@ def install_test_job(username: str, password: str, path: str, minutes: int = 3) 
             system_tz = _system_tz(ssh)
             # Time is taken after the slow steps so the entry is still in the future
             at = _now_ist() + timedelta(minutes=max(2, minutes))
-            cmd = (f'/bin/bash -l "{HELPER}" TEST {shlex.quote(path)} {at:%Y-%m-%d} '
+            cmd = (f'RS_VERBOSE=1 /bin/bash -l "{HELPER}" TEST {shlex.quote(path)} {at:%Y-%m-%d} '
                    f'# {TEST_TAG}').replace("%", r"\%")
             line = f"{at.minute} {at.hour} {at.day} {at.month} * {cmd}"
             stage = "building the new crontab"
@@ -583,7 +592,8 @@ def check_test_job(username: str, password: str, test: dict, remove: bool = Fals
         runs = [r for r in _read_history(ssh)
                 if r["sched_id"] == "TEST" and r["stamp"] >= test["installed_at"][:19]]
         _, out = ssh.run(f'f=$(ls -1t "{APP_DIR}"/runs/TEST_*.out 2>/dev/null | head -1); '
-                         f'[ -n "$f" ] && {{ echo "$f"; tail -n 40 "$f"; }} || echo "(no run output yet)"')
+                         f'[ -n "$f" ] && {{ echo "$f"; tail -n 60 "$f"; }} || echo "(no run output yet)"')
+        _, diag = ssh.run(_diagnostics_cmd(test["path"]), timeout=30)
         # [.] keeps the pattern from matching this pgrep's own shell
         _, running = ssh.run("pgrep -u \"$(id -un)\" -f 'run_job[.]sh TEST' >/dev/null && echo yes || echo no")
         current = _read_crontab(ssh)
@@ -596,4 +606,168 @@ def check_test_job(username: str, password: str, test: dict, remove: bool = Fals
             removed = True
     return {"runs": runs, "output": out.strip(), "running": running.strip() == "yes",
             "others_unchanged": unchanged, "block_present": block_present and not removed,
-            "removed": removed, "crontab": current}
+            "removed": removed, "crontab": current, "diagnostics": diag.strip()}
+
+
+def _diagnostics_cmd(path: str) -> str:
+    """Read-only: where did the SAS log / Grid output of a run end up?"""
+    q = shlex.quote(path)
+    return (f'P={q}; D=$(dirname "$P"); N=$(basename "$P" .sas); '
+            'echo "now: $(date)"; '
+            'echo "program folder writable: $(test -w "$D" && echo yes || echo no)"; '
+            'echo "-- $N.log / .lst in program folder and home --"; '
+            'timeout 10 ls -l --time-style=+%F_%T "$D/$N.log" "$D/$N.lst" "$HOME/$N.log" "$HOME/$N.lst" 2>&1; '
+            'echo "-- files changed in the last 3 hours (home, program folder) --"; '
+            'timeout 15 find "$HOME" "$D" -maxdepth 1 -type f -mmin -180 '
+            '-printf "%TF_%TT  %s  %p\n" 2>/dev/null | sort -r | head -20; '
+            'echo "-- Grid job output files (sassub.o*) --"; '
+            'timeout 10 ls -lt --time-style=+%F_%T "$HOME"/sassub.o* "$D"/sassub.o* 2>/dev/null | head -5')
+
+
+# ============================================================================
+# CUSTOM JOBS (admin): run a program once at a chosen date/time
+# ============================================================================
+# Kept in their own CUSTOM block, so they are independent of the user's app
+# schedules, of the BLOCK_TAG sync and of CLUWE. The crontab itself is the
+# record: each line ends with a comment holding the job's id and the time as
+# the user entered it. The time is converted to Brainiac's own clock and the
+# block pins CRON_TZ to that zone, so the entry fires at the same instant
+# whatever CRON_TZ lines precede it.
+
+TIME_ZONES = {
+    "IST (Asia/Kolkata)": "Asia/Kolkata",
+    "US Eastern - Indianapolis (America/Indiana/Indianapolis)": "America/Indiana/Indianapolis",
+    "UTC": "UTC",
+}
+
+_CUSTOM_RE = re.compile(rf"# {re.escape(CUSTOM_TAG)} id=(\S+) at=(\S+ \S+) tz=(\S+)\s*$")
+
+
+def _zone(name):
+    from zoneinfo import ZoneInfo
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        raise BrainiacError(f"Unknown time zone '{name}'") from None
+
+
+def convert_time(run_date: str, time_str: str, tz_name: str, server_tz: str) -> dict:
+    """The instant the user means, on the user's clock, Brainiac's clock and IST."""
+    hour, minute = _cron_time(time_str)
+    local = datetime.strptime(run_date, "%Y-%m-%d").replace(
+        hour=hour, minute=minute, tzinfo=_zone(tz_name))
+    # Reject wall-clock times skipped by a DST change (e.g. 02:30 on the spring-forward day)
+    if local.astimezone(timezone.utc).astimezone(local.tzinfo).replace(tzinfo=None) != local.replace(tzinfo=None):
+        raise ValueError(f"{run_date} {time_str} does not exist in {tz_name} (clock change)")
+    return {"local": local, "server": local.astimezone(_zone(server_tz)),
+            "ist": local.astimezone(_zone(CRON_TZ)), "server_tz": server_tz}
+
+
+def _custom_lines(text):
+    """Entry lines inside the CUSTOM block (CRON_TZ lines excluded)."""
+    lines, inside = [], False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith(_begin(CUSTOM_TAG)):
+            inside = True
+        elif s == _end(CUSTOM_TAG):
+            inside = False
+        elif inside and s and not s.startswith("#") and not s.startswith("CRON_TZ"):
+            lines.append(line)
+    return lines
+
+
+def _parse_custom(line):
+    m = _CUSTOM_RE.search(line)
+    if not m:
+        return None
+    path = ""
+    try:
+        path = shlex.split(line.split(f'"{HELPER}"', 1)[1].split("#", 1)[0])[1]
+    except Exception:
+        pass
+    return {"id": m.group(1), "entered": m.group(2), "tz": m.group(3), "path": path, "line": line}
+
+
+def add_custom_job(username: str, password: str, path: str, run_date: str,
+                   time_str: str, tz_name: str) -> dict:
+    """Schedule `path` to run once at run_date time_str in tz_name."""
+    path = path.strip()
+    if not path.startswith("/") or not path.lower().endswith(".sas"):
+        raise ValueError("Enter the full Linux path of a .sas program")
+    stage = "connecting to Brainiac"
+    try:
+        with BrainiacSSH(username, password) as ssh:
+            stage = "reading Brainiac's time zone"
+            server_tz = _system_tz(ssh)
+            t = convert_time(run_date, time_str, tz_name, server_tz)
+            if t["local"] <= datetime.now(timezone.utc) + timedelta(minutes=2):
+                raise ValueError(f"{run_date} {time_str} {tz_name} is in the past or less than "
+                                 f"2 minutes away (now {datetime.now(t['local'].tzinfo):%Y-%m-%d %H:%M})")
+            stage = "installing the helper script"
+            _install_helper(ssh)
+            stage = "checking the program file"
+            _, readable = ssh.run(f"timeout 5 test -r {shlex.quote(path)} && echo yes || echo no")
+            if readable.strip() != "yes":
+                raise BrainiacError(f"{path} is missing or not readable on Brainiac")
+            stage = "reading the crontab"
+            current = _read_crontab(ssh)
+            job_id = f"C{datetime.now(timezone.utc):%y%m%d%H%M%S}"
+            srv = t["server"]
+            # End date = IST date of the run: run_job.sh skips it on any later date,
+            # so the yearly repeat of this day/month entry never runs.
+            cmd = (f'/bin/bash -l "{HELPER}" {job_id} {shlex.quote(path)} {t["ist"]:%Y-%m-%d} '
+                   f'# {CUSTOM_TAG} id={job_id} at={t["local"]:%Y-%m-%d %H:%M} tz={tz_name}')
+            if "\n" in cmd or "\r" in cmd:
+                raise ValueError("path contains a line break")
+            line = f"{srv.minute} {srv.hour} {srv.day} {srv.month} * " + cmd.replace("%", r"\%")
+            stage = "writing the crontab"
+            new = build_crontab(current, CUSTOM_TAG, _custom_lines(current) + [line], server_tz,
+                                "jobs added from the Admin tab; edits here may be overwritten",
+                                block_tz=server_tz)
+            _write_crontab(ssh, current, new)
+    except (ValueError, BrainiacError) as e:
+        if isinstance(e, ValueError):
+            raise
+        raise BrainiacError(f"Failed while {stage}: {describe_error(e)}") from None
+    except Exception as e:
+        log.warning(f"[BRAINIAC] Custom job failed while {stage}: {describe_error(e)}")
+        raise BrainiacError(f"Failed while {stage}: {describe_error(e)}") from None
+    log.info(f"[BRAINIAC] Custom job {job_id} for {username}: {path} at "
+             f"{t['local']:%Y-%m-%d %H:%M} {tz_name} = {srv:%Y-%m-%d %H:%M} {server_tz}")
+    return {"id": job_id, "line": line, "path": path,
+            "entered": f"{t['local']:%Y-%m-%d %H:%M} {tz_name}",
+            "brainiac": f"{srv:%Y-%m-%d %H:%M} {server_tz} (Brainiac clock)",
+            "ist": f"{t['ist']:%Y-%m-%d %H:%M} IST"}
+
+
+def custom_jobs_status(username: str, password: str, remove_ids=()) -> dict:
+    """List custom jobs with their run results; optionally remove some."""
+    with BrainiacSSH(username, password) as ssh:
+        current = _read_crontab(ssh)
+        jobs = [j for j in (_parse_custom(l) for l in _custom_lines(current)) if j]
+        hist = _read_history(ssh)
+        for j in jobs:
+            j["runs"] = [r for r in hist if r["sched_id"] == j["id"]]
+            _, out = ssh.run(f'f=$(ls -1t "{APP_DIR}"/runs/{j["id"]}_*.out 2>/dev/null | head -1); '
+                             f'[ -n "$f" ] && {{ echo "$f"; tail -n 40 "$f"; }}')
+            j["output"] = out.strip()
+            _, running = ssh.run(f"pgrep -u \"$(id -un)\" -f 'run_job[.]sh {j['id']} ' "
+                                 f">/dev/null && echo yes || echo no")
+            j["running"] = running.strip() == "yes"
+        server_tz = _system_tz(ssh)
+        _, now = ssh.run("date '+%Y-%m-%d %H:%M %Z'")
+        removed = []
+        if remove_ids:
+            keep = [l for l in _custom_lines(current)
+                    if (_parse_custom(l) or {}).get("id") not in remove_ids]
+            new = build_crontab(current, CUSTOM_TAG, keep, server_tz,
+                                "jobs added from the Admin tab; edits here may be overwritten",
+                                block_tz=server_tz)
+            if new != current:
+                _write_crontab(ssh, current, new)
+            removed = [j["id"] for j in jobs if j["id"] in remove_ids]
+            jobs = [j for j in jobs if j["id"] not in remove_ids]
+            current = new
+    return {"jobs": jobs, "removed": removed, "server_tz": server_tz,
+            "server_now": now.strip(), "crontab": current}

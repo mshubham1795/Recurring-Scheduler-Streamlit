@@ -98,6 +98,120 @@ def render():
     _render_brainiac_test()
     st.divider()
     _render_live_test()
+    st.divider()
+    _render_custom_jobs()
+
+
+def _render_custom_jobs():
+    """Schedule a program at a chosen date/time in the user's own crontab,
+    independent of the app's schedules and of CLUWE."""
+    from datetime import datetime as _dt, time as _time
+    from zoneinfo import ZoneInfo
+    from core import brainiac_cron as bc
+    from core.brainiac import describe_error
+
+    me = st.session_state.get("auth_user", "").strip()
+    st.markdown("#### Brainiac Cron: Schedule a Program")
+    st.caption("Runs a program **once** at the date and time you choose, from your own crontab on "
+               "Brainiac. Enter the time in the zone you pick; it is converted to Brainiac's clock "
+               "for the cron entry. This does not use or change your app schedules or CLUWE, and "
+               "lines outside the app's blocks are verified unchanged.")
+
+    added = st.session_state.get("brainiac_custom_added")
+    if added:
+        st.success(f"Scheduled **{added['path']}**  \n"
+                   f"Your time: **{added['entered']}**  \n"
+                   f"Cron entry: **{added['brainiac']}**  \n"
+                   f"IST: **{added['ist']}**")
+        st.code(added["line"], language="text")
+
+    files = _my_schedule_files(me)
+    with st.form("brainiac_custom_add", clear_on_submit=False):
+        path = st.text_input("Program (full Linux path to the .sas file)",
+                             value=files[0] if files else "", key="bc_custom_path")
+        c1, c2, c3 = st.columns([2, 1, 1])
+        with c1:
+            tz_label = st.selectbox("Time zone of the time you enter", list(bc.TIME_ZONES),
+                                    key="bc_custom_tz")
+        with c2:
+            run_date = st.date_input("Date", value=_dt.now(ZoneInfo("Asia/Kolkata")).date(),
+                                     key="bc_custom_date")
+        with c3:
+            run_time = st.time_input("Time", value=_time(10, 30), step=300, key="bc_custom_time")
+        password = st.text_input(f"Password for {me}", type="password", key="bc_custom_pw")
+        go = st.form_submit_button("⏰ Schedule", type="primary")
+    tz_name = bc.TIME_ZONES[tz_label]
+    st.caption(f"Now in {tz_name}: {_dt.now(ZoneInfo(tz_name)):%Y-%m-%d %H:%M}")
+    if go:
+        if not password or not path.strip():
+            st.error("Enter the program path and your password.")
+        else:
+            try:
+                with st.spinner("Adding the cron entry on Brainiac..."):
+                    st.session_state["brainiac_custom_added"] = bc.add_custom_job(
+                        me, password, path, run_date.strftime("%Y-%m-%d"),
+                        run_time.strftime("%H:%M"), tz_name)
+                st.session_state.pop("brainiac_custom_status", None)
+                st.rerun()
+            except Exception as e:
+                st.error(f"Could not schedule: {describe_error(e)}")
+            finally:
+                del password
+
+    st.markdown("##### Scheduled programs and results")
+    with st.form("brainiac_custom_check", clear_on_submit=True):
+        password = st.text_input(f"Password for {me}", type="password", key="bc_custom_pw2")
+        check = st.form_submit_button("🔍 Refresh list and results")
+    status = st.session_state.get("brainiac_custom_status")
+    if check:
+        if not password:
+            st.error("Enter your password.")
+        else:
+            try:
+                with st.spinner("Reading from Brainiac..."):
+                    status = bc.custom_jobs_status(me, password)
+                st.session_state["brainiac_custom_status"] = status
+            except Exception as e:
+                st.error(f"Could not read: {describe_error(e)}")
+            finally:
+                del password
+    if not status:
+        return
+    st.caption(f"Brainiac clock: {status['server_now']} (zone {status['server_tz']})")
+    if not status["jobs"]:
+        st.info("No programs scheduled.")
+    for j in status["jobs"]:
+        st.markdown(f"**{j['id']}** · `{j['path']}` · {j['entered']} {j['tz']}")
+        for r in j["runs"]:
+            icon = {"SUCCESS": "✅", "WARNING": "⚠️", "SUBMITTED": "🟡"}.get(r["status"], "❌")
+            st.markdown(f"&nbsp;&nbsp;{icon} **{r['status']}** at {r['stamp']} IST, "
+                        f"{r['duration']}s, exit {r['rc']}: `{r['detail']}`")
+        if not j["runs"]:
+            st.caption("⏳ Running now." if j["running"] else "Not run yet.")
+        if j["output"]:
+            with st.expander(f"Launcher output ({j['id']})"):
+                st.code(j["output"], language="text")
+    if status["jobs"]:
+        with st.form("brainiac_custom_remove", clear_on_submit=True):
+            ids = st.multiselect("Remove entries", [j["id"] for j in status["jobs"]])
+            password = st.text_input(f"Password for {me}", type="password", key="bc_custom_pw3")
+            rm = st.form_submit_button("🧹 Remove selected")
+        if rm and ids:
+            if not password:
+                st.error("Enter your password.")
+            else:
+                try:
+                    with st.spinner("Removing..."):
+                        st.session_state["brainiac_custom_status"] = bc.custom_jobs_status(
+                            me, password, remove_ids=set(ids))
+                    st.session_state.pop("brainiac_custom_added", None)
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Could not remove: {describe_error(e)}")
+                finally:
+                    del password
+    with st.expander("Current crontab"):
+        st.code(status["crontab"], language="text")
 
 
 def _render_live_test():
@@ -196,6 +310,9 @@ def _render_live_test():
         st.session_state.pop("brainiac_live_test", None)
     elif res["block_present"]:
         st.caption("The test entry is still in your crontab (it only runs once on that date).")
+    if res.get("diagnostics"):
+        st.markdown("##### Where did the SAS log go?")
+        st.code(res["diagnostics"], language="text")
     with st.expander("Launcher output and current crontab"):
         st.code(res["output"], language="text")
         st.code(res["crontab"], language="text")
