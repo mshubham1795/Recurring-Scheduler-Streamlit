@@ -100,6 +100,8 @@ def render_header():
             token = st.query_params.get("session_token")
             if token:
                 get_session_registry().remove(token)
+                from core import login_vault
+                login_vault.remove(token)
             st.session_state.authenticated = False
             st.session_state.auth_user = ""
             st.session_state.user_id = None

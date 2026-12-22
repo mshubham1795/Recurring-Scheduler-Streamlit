@@ -8,6 +8,7 @@ from datetime import datetime
 from config.constants import ADMIN_USERS, BACKUP_API_KEY_ENV, BRAINIAC_HOST
 from core import backup
 from utils.excel_parser import create_admin_backup_export, parse_admin_backup
+from ui.brainiac_auth import password_input, after_use
 
 
 def is_admin() -> bool:
@@ -131,7 +132,8 @@ def _render_custom_jobs():
 
     files = _my_schedule_files(me)
     with st.form("brainiac_custom_add", clear_on_submit=False):
-        path = st.text_input("Program (full Linux path to the .sas file)",
+        path = st.text_input("Program (.sas file: network drive path like Z:\\qa\\... "
+                             "or Linux path like /lillyce/qa/...)",
                              value=files[0] if files else "", key="bc_custom_path")
         c1, c2, c3 = st.columns([2, 1, 1])
         with c1:
@@ -142,7 +144,7 @@ def _render_custom_jobs():
                                      key="bc_custom_date")
         with c3:
             run_time = st.time_input("Time", value=_time(10, 30), step=300, key="bc_custom_time")
-        password = st.text_input(f"Password for {me}", type="password", key="bc_custom_pw")
+        password = password_input("bc_custom_pw")
         go = st.form_submit_button("⏰ Schedule", type="primary")
     tz_name = bc.TIME_ZONES[tz_label]
     st.caption(f"Now in {tz_name}: {_dt.now(ZoneInfo(tz_name)):%Y-%m-%d %H:%M}")
@@ -155,16 +157,18 @@ def _render_custom_jobs():
                     st.session_state["brainiac_custom_added"] = bc.add_custom_job(
                         me, password, path, run_date.strftime("%Y-%m-%d"),
                         run_time.strftime("%H:%M"), tz_name)
+                after_use(password)
                 st.session_state.pop("brainiac_custom_status", None)
                 st.rerun()
             except Exception as e:
+                after_use(password, e)
                 st.error(f"Could not schedule: {describe_error(e)}")
             finally:
                 del password
 
     st.markdown("##### Scheduled programs and results")
     with st.form("brainiac_custom_check", clear_on_submit=True):
-        password = st.text_input(f"Password for {me}", type="password", key="bc_custom_pw2")
+        password = password_input("bc_custom_pw2")
         check = st.form_submit_button("🔍 Refresh list and results")
     status = st.session_state.get("brainiac_custom_status")
     if check:
@@ -174,8 +178,10 @@ def _render_custom_jobs():
             try:
                 with st.spinner("Reading from Brainiac..."):
                     status = bc.custom_jobs_status(me, password)
+                after_use(password)
                 st.session_state["brainiac_custom_status"] = status
             except Exception as e:
+                after_use(password, e)
                 st.error(f"Could not read: {describe_error(e)}")
             finally:
                 del password
@@ -198,7 +204,7 @@ def _render_custom_jobs():
     if status["jobs"]:
         with st.form("brainiac_custom_remove", clear_on_submit=True):
             ids = st.multiselect("Remove entries", [j["id"] for j in status["jobs"]])
-            password = st.text_input(f"Password for {me}", type="password", key="bc_custom_pw3")
+            password = password_input("bc_custom_pw3")
             rm = st.form_submit_button("🧹 Remove selected")
         if rm and ids:
             if not password:
@@ -208,9 +214,11 @@ def _render_custom_jobs():
                     with st.spinner("Removing..."):
                         st.session_state["brainiac_custom_status"] = bc.custom_jobs_status(
                             me, password, remove_ids=set(ids))
+                    after_use(password)
                     st.session_state.pop("brainiac_custom_added", None)
                     st.rerun()
                 except Exception as e:
+                    after_use(password, e)
                     st.error(f"Could not remove: {describe_error(e)}")
                 finally:
                     del password
@@ -235,14 +243,14 @@ def _render_live_test():
     if not test:
         files = _my_schedule_files(me)
         with st.form("brainiac_live_install", clear_on_submit=True):
-            path = st.text_input("Program to run once (full Linux path)",
+            path = st.text_input("Program to run once (network drive or Linux path)",
                                  value=files[0] if files else "",
                                  help="Pick a harmless program: it really runs on the SAS Grid.")
             c1, c2 = st.columns([1, 2])
             with c1:
                 minutes = st.number_input("Run in (minutes)", min_value=2, max_value=30, value=3)
             with c2:
-                password = st.text_input(f"Password for {me}", type="password")
+                password = password_input("bc_live_pw")
             go = st.form_submit_button("🧪 Install test entry", type="primary")
         if go:
             if not password or not path.strip():
@@ -252,8 +260,10 @@ def _render_live_test():
                 with st.spinner("Installing test entry on Brainiac..."):
                     st.session_state["brainiac_live_test"] = bc.install_test_job(
                         me, password, path.strip(), int(minutes))
+                after_use(password)
                 st.session_state.pop("brainiac_live_result", None)
             except Exception as e:
+                after_use(password, e)
                 st.error(f"Could not install the test entry: {describe_error(e)}")
                 return
             finally:
@@ -267,7 +277,7 @@ def _render_live_test():
     st.code(test["line"], language="text")
 
     with st.form("brainiac_live_check", clear_on_submit=True):
-        password = st.text_input(f"Password for {me}", type="password")
+        password = password_input("bc_live_pw2")
         c1, c2, c3 = st.columns(3)
         with c1:
             check = st.form_submit_button("🔍 Check result", type="primary")
@@ -287,7 +297,9 @@ def _render_live_test():
             with st.spinner("Reading results from Brainiac..."):
                 st.session_state["brainiac_live_result"] = bc.check_test_job(
                     me, password, test, remove=finish)
+            after_use(password)
         except Exception as e:
+            after_use(password, e)
             st.error(f"Check failed: {describe_error(e)}")
         finally:
             del password
@@ -328,15 +340,14 @@ def _render_brainiac_test():
     st.caption(f"Checks whether Posit Connect can SSH to **{BRAINIAC_HOST}**, then runs read-only "
                f"readiness checks for cron scheduling (cron access, time zone, /lillyce mount, "
                f"SAS launcher and its sas.pl wrapper, your crontab, where CLUWE's cron jobs write "
-               f"their logs). Changes nothing; the password is used for this one login and never stored.")
+               f"their logs). Changes nothing; your login password is reused from memory and never stored on disk.")
 
     with st.form("brainiac_test_form", clear_on_submit=True):
         c1, c2 = st.columns(2)
         with c1:
             host = st.text_input("Host", value=BRAINIAC_HOST)
         with c2:
-            password = st.text_input(f"Password for {st.session_state.get('auth_user', '')}",
-                                     type="password")
+            password = password_input("bc_conn_pw")
         submitted = st.form_submit_button("🔌 Test Connection", type="primary")
 
     if submitted:
@@ -353,6 +364,8 @@ def _render_brainiac_test():
                 result = {"ok": False, "steps": [{"step": "Test", "ok": False,
                                                    "detail": f"{type(e).__name__}: {e}", "ms": 0}],
                           "outputs": {}}
+        if result.get("ok"):
+            after_use(password)
         del password
         st.session_state["brainiac_test_result"] = result
 

@@ -1,11 +1,13 @@
 """
 "How my schedules run" panel: choose CLUWE (default) or Brainiac cron, and
 sync the Brainiac crontab after schedule changes. Shown only to users allowed
-to use Brainiac (see BRAINIAC_USERS). Passwords are used once, never stored.
+to use Brainiac (see BRAINIAC_USERS). The login password is reused from memory
+(core.login_vault) and never stored on disk.
 """
 import streamlit as st
 
 from core import brainiac_cron as bc
+from ui.brainiac_auth import password_input, after_use
 
 
 def render():
@@ -23,7 +25,7 @@ def render():
         st.info("🔄 Updating your Brainiac crontab... refresh in a few seconds.")
     elif on_brainiac and pending:
         st.warning("⚠️ **Your Brainiac crontab is out of date.** Recent schedule changes are not "
-                   "on Brainiac yet. Enter your password below to update it."
+                   "on Brainiac yet. Update it below."
                    + (f"  \nLast attempt: {settings['last_sync_msg']}"
                       if not settings["last_sync_ok"] and settings["last_sync_msg"] else ""))
 
@@ -48,7 +50,7 @@ def render():
                 "this app restarts or your session expires. You can switch back at any time.")
 
         with st.form("brainiac_sync_form", clear_on_submit=True):
-            password = st.text_input(f"Brainiac password for {username}", type="password")
+            password = password_input("bp_sync_pw", f"Brainiac password for {username}")
             c1, c2 = st.columns(2)
             with c1:
                 if on_brainiac:
@@ -66,6 +68,7 @@ def render():
             mode = "cluwe" if do_back else "brainiac"
             with st.spinner("Updating your crontab on Brainiac..."):
                 result = bc.sync_user(username, password, user_id, mode=mode)
+            after_use(password, None if result["ok"] else Exception(result["message"]))
             del password
             if result["ok"]:
                 st.success(result["message"]

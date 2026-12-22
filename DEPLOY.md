@@ -46,7 +46,10 @@ after. Each run goes through `~/.recurring_scheduler/run_job.sh`, which calls
 the user and records the result for the app's history.
 
 The crontab syncs when the user logs in, or when they click *Update Brainiac
-crontab* after changing schedules. Passwords are never stored. While a user is
+crontab* after changing schedules. For Brainiac (SSH) actions the login
+password is kept **in server memory only** (encrypted with a per-process key,
+never on disk, database or backup) so users are not asked again; it is cleared
+at logout, after 24 hours idle, on an app restart, or if Brainiac rejects it. While a user is
 on Brainiac, the app's CLUWE scheduler skips their schedules so nothing runs
 twice; *Switch back to CLUWE* removes the block and resumes CLUWE submission.
 

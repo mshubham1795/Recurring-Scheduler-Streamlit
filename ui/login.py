@@ -59,8 +59,11 @@ def render_login_page():
                             username.strip(), state.user_id, state.cluwe_session
                         )
                         st.query_params["session_token"] = token
+                        # Kept in memory only, for Brainiac actions (see core.login_vault)
+                        from core import login_vault
+                        login_vault.put(token, username.strip(), password)
                         # Brainiac cron users: refresh their crontab now, while
-                        # the password is in hand (it is not kept afterwards)
+                        # the password is in hand
                         from core import brainiac_cron
                         if (brainiac_cron.can_use_brainiac(username.strip())
                                 and brainiac_cron.get_settings(state.user_id)["run_via"] == "brainiac"):

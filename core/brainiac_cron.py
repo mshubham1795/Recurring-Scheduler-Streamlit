@@ -575,6 +575,7 @@ def install_test_job(username: str, password: str, path: str, minutes: int = 3) 
     separate TEST block. Returns details including a fingerprint of every line
     outside the app's blocks, used afterwards to prove nothing else changed.
     Errors name the stage that failed."""
+    path = to_linux(path.strip().strip('"'))
     stage = "connecting to Brainiac"
     try:
         with BrainiacSSH(username, password) as ssh:
@@ -713,9 +714,10 @@ def _parse_custom(line):
 def add_custom_job(username: str, password: str, path: str, run_date: str,
                    time_str: str, tz_name: str) -> dict:
     """Schedule `path` to run once at run_date time_str in tz_name."""
-    path = path.strip()
+    path = to_linux(path.strip().strip('"'))      # Z:\qa\... or \\server\... -> /lillyce/qa/...
     if not path.startswith("/") or not path.lower().endswith(".sas"):
-        raise ValueError("Enter the full Linux path of a .sas program")
+        raise ValueError("Enter the full path of a .sas program (network drive, e.g. Z:\\qa\\..., "
+                         "or Linux, e.g. /lillyce/qa/...)")
     stage = "connecting to Brainiac"
     try:
         with BrainiacSSH(username, password) as ssh:
