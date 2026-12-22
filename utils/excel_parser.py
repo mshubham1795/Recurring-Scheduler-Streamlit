@@ -3,6 +3,7 @@ Excel/CSV parsing and template generation using openpyxl.
 Replaces the SheetJS (XLSX) library used in the original frontend.
 """
 import time
+from datetime import datetime
 import logging
 from io import BytesIO
 
@@ -125,13 +126,13 @@ def _rows_to_jobs(rows):
             "freq": freq,
             "days": get_col(row, 'Days_of_Week') or "",
             "endDate": ed or "",
-            "priority": get_col(row, 'Priority') or "Medium",
+            "priority": "Medium",
             "selected": False,
-            "timeWarn": (bool(st) and not validate_time(st)) if freq == "After"
-                        else (not validate_time(st) if st else True),
+            "timeWarn": not validate_time(st) if st else True,
             "ruleWarn": rule_warn,
             **extra,
-            "spaceWarn": not validate_path_no_spaces(path, file_name),
+            "spaceWarn": not validate_path_no_spaces(path, file_name)
+                         or " " in extra.get("run_after", ""),
             "expiredWarn": not validate_end_date_not_expired(ed) if ed else False,
         }
         jobs.append(job)
@@ -144,37 +145,41 @@ _FREQ_ALIASES = {
     "biweekly": "Biweekly", "bi-weekly": "Biweekly", "fortnightly": "Biweekly",
     "every other week": "Biweekly", "alternate week": "Biweekly", "alternate weeks": "Biweekly",
     "monthly": "Monthly",
-    "after": "After", "run after": "After", "chain": "After", "after previous": "After",
+    "sequence": "Sequence", "two programs in sequence": "Sequence", "chain": "Sequence",
+    "after": "Sequence", "in sequence": "Sequence",
 }
 
 
 def _parse_frequency(row, get_col):
     """Frequency plus the extra fields it needs. Returns (freq, extra, warning)."""
-    from core.brainiac_cron import parse_month_days, week_parity_for, brainiac_only
+    from core.brainiac_cron import parse_month_days, brainiac_only
+    from core.paths import to_linux
     raw = get_col(row, 'Frequency')
     freq = _FREQ_ALIASES.get(raw.strip().lower(), raw.strip() or "Daily")
     extra = {"month_day": "", "week_parity": "", "run_after": ""}
-    if freq in ("Biweekly", "Monthly", "After") and not brainiac_only():
+    if freq in ("Biweekly", "Monthly", "Sequence") and not brainiac_only():
         return freq, extra, f"{freq} needs Brainiac execution"
     try:
         if freq == "Monthly":
             extra["month_day"] = parse_month_days(get_col(row, 'Day_of_Month'))
         elif freq == "Biweekly":
-            start = fix_date(get_col(row, 'Start_Week')) if get_col(row, 'Start_Week') else ""
-            if start:
-                extra["week_parity"] = week_parity_for(start)
-            else:
+            raw_d = get_col(row, 'First_Run_Date')
+            d = fix_date(raw_d) if raw_d else ""
+            if raw_d and not d:
+                raise ValueError(f"First_Run_Date '{raw_d}' is not a date")
+            if not d:
                 from datetime import date
-                extra["week_parity"] = week_parity_for(date.today())
-        elif freq == "After":
-            ra = get_col(row, 'Run_After')
-            if not ra:
-                raise ValueError("Run_After is required for After (path of the program to wait for)")
-            from core.paths import to_linux
-            ra = to_linux(ra.strip().strip('"'))
-            if not ra.lower().endswith(".sas"):
-                ra += ".sas"
-            extra["run_after"] = ra
+                d = date.today().isoformat()
+            datetime.strptime(d, "%Y-%m-%d")
+            extra["week_parity"] = d
+        elif freq == "Sequence":
+            name2 = get_col(row, 'File_Name_2')
+            if not name2:
+                raise ValueError("File_Name_2 is required for Sequence")
+            if not name2.lower().endswith(".sas"):
+                name2 += ".sas"
+            path2 = get_col(row, 'File_Path_2') or get_col(row, 'File_Path')
+            extra["run_after"] = to_linux(path2.strip().strip('"')).rstrip("/") + "/" + name2
         elif freq not in ("Daily", "Weekly"):
             raise ValueError(f"unknown Frequency '{raw}'")
     except ValueError as e:
@@ -194,19 +199,18 @@ def _write_instructions_sheet(ws):
         ["  File_Name     -- SAS script filename (must end in .sas)"],
         ["  Start_Time    -- Execution time in HH:MM 24-hour format, in the time zone"],
         ["                   selected at the top of the app (e.g. IST or US Eastern)"],
-        ["  Frequency     -- Daily, Weekly, Biweekly, Monthly or After (see below)"],
+        ["  Frequency     -- Daily, Weekly, Biweekly, Monthly or Sequence (see below)"],
         [""],
         ["OPTIONAL COLUMNS:"],
         ["  Days_of_Week  -- Comma-separated days (e.g., Mon, Wed, Fri)"],
         ["                   REQUIRED when Frequency = Weekly"],
         ["                   Ignored when Frequency = Daily"],
         ["  End_Date      -- When scheduling stops (YYYY-MM-DD). Leave blank for no end date."],
-        ["  Priority      -- High | Medium | Low (default: Medium)"],
         ["  Day_of_Month  -- Monthly only: day(s) of the month, e.g. 5 or 1, 15"],
-        ["  Start_Week    -- Biweekly only: any date in the first week it should run"],
-        ["                   (blank = this week). It then runs every other week."],
-        ["  Run_After     -- After only: full path of the program this one waits for"],
-        ["                   (that program must be another row / schedule of yours)"],
+        ["  First_Run_Date -- Biweekly only: date of the first run (blank = today)."],
+        ["                   It then runs every 14 days on that weekday."],
+        ["  File_Path_2   -- Sequence only: folder of the 2nd program (blank = File_Path)"],
+        ["  File_Name_2   -- Sequence only: the 2nd program, run after the 1st succeeds"],
         [""],
         ["FREQUENCY OPTIONS:"],
         ["  Daily   -- Runs automatically Monday to Friday at the specified Start_Time."],
@@ -214,13 +218,13 @@ def _write_instructions_sheet(ws):
         ["  Weekly  -- Runs only on the specific days listed in the Days_of_Week column."],
         ["             You MUST specify Days_of_Week (e.g., Mon, Wed, Fri)."],
         ["             Valid day names: Mon, Tue, Wed, Thu, Fri, Sat, Sun"],
-        ["  Biweekly -- Every other week on Days_of_Week (blank = Mon-Fri),"],
-        ["             starting with the week of Start_Week."],
+        ["  Biweekly -- Every other week: on First_Run_Date, then every 14 days"],
+        ["             (e.g. Fri 25-Dec, Fri 08-Jan, Fri 22-Jan). Days_of_Week ignored."],
         ["  Monthly -- On Day_of_Month each month at Start_Time (Days_of_Week ignored)."],
         ["             Months without that day (e.g. 31) are skipped."],
-        ["  After   -- Runs right after the Run_After program, ONLY if it succeeded."],
-        ["             Start_Time is ignored; it follows that program's schedule."],
-        ["             Chains are allowed: A, then B after A, then C after B."],
+        ["  Sequence -- Program 1 (File_Path/File_Name) runs at Start_Time on Days_of_Week"],
+        ["             (blank = Mon-Fri); program 2 (File_Path_2/File_Name_2) starts right"],
+        ["             after it, ONLY if program 1 finished without errors (exit 0)."],
         [""],
         ["  See the Examples sheet for one row of each frequency."],
         [""],
@@ -246,8 +250,8 @@ def _write_instructions_sheet(ws):
 def _write_schedule_sheet(ws, data_rows=None):
     """Write Schedule sheet with headers, optional data rows, and column widths."""
     headers = ['Study_Name', 'File_Path', 'File_Name', 'Start_Time',
-               'Frequency', 'Days_of_Week', 'End_Date', 'Priority',
-               'Day_of_Month', 'Start_Week', 'Run_After']
+               'Frequency', 'Days_of_Week', 'End_Date',
+               'Day_of_Month', 'First_Run_Date', 'File_Path_2', 'File_Name_2']
     ws.append(headers)
 
     if data_rows:
@@ -260,40 +264,49 @@ def _write_schedule_sheet(ws, data_rows=None):
                 s.get("freq", ""),
                 s.get("days", ""),
                 s.get("endDate", ""),
-                s.get("priority", ""),
                 s.get("month_day", ""),
-                _start_week_hint(s),
-                s.get("run_after", ""),
+                _next_biweekly(s),
+                *_second_parts(s),
             ])
 
-    widths = [15, 60, 30, 12, 12, 20, 15, 10, 14, 14, 60]
+    widths = [15, 60, 30, 12, 12, 20, 15, 14, 16, 60, 30]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
 
 
-def _start_week_hint(s):
-    """A date in the next week this Biweekly schedule runs (for re-upload)."""
-    if s.get("freq") != "Biweekly" or str(s.get("week_parity")) not in ("0", "1"):
+def _next_biweekly(s):
+    """Next run date of a Biweekly schedule (a valid First_Run_Date on re-upload)."""
+    if s.get("freq") != "Biweekly":
         return ""
     from datetime import date, timedelta
-    d = date.today() - timedelta(days=date.today().weekday())
-    if str(d.isocalendar()[1] % 2) != str(s["week_parity"]):
-        d += timedelta(days=7)
+    from core.brainiac_cron import biweekly_start
+    try:
+        d = biweekly_start(s.get("week_parity"))
+    except ValueError:
+        return ""
+    while d < date.today():
+        d += timedelta(days=14)
     return d.isoformat()
+
+
+def _second_parts(s):
+    p = s.get("run_after") or ""
+    if not p or s.get("freq") != "Sequence":
+        return ["", ""]
+    return [p.rsplit("/", 1)[0], p.rsplit("/", 1)[-1]]
 
 
 _EX = "/lillyce/qa/ly0000000/x1x_mc_abcd/diva/programs/example"
 _EXAMPLE_ROWS = [
-    {"study": "ABCD", "path": _EX, "file": "daily_check.sas", "time": "09:00", "freq": "Daily",
-     "priority": "Medium"},
+    {"study": "ABCD", "path": _EX, "file": "daily_check.sas", "time": "09:00", "freq": "Daily"},
     {"study": "ABCD", "path": _EX, "file": "weekly_report.sas", "time": "10:30", "freq": "Weekly",
-     "days": "Mon, Thu", "priority": "Medium"},
+     "days": "Mon, Thu"},
     {"study": "ABCD", "path": _EX, "file": "missing_visit.sas", "time": "14:00", "freq": "Biweekly",
-     "days": "Mon", "priority": "Medium"},
-    {"study": "ABCD", "path": _EX, "file": "cpt_driver.sas", "time": "", "freq": "After",
-     "run_after": _EX + "/missing_visit.sas", "priority": "Medium"},
+     "week_parity": "2026-12-25"},
+    {"study": "ABCD", "path": _EX, "file": "missing_visit.sas", "time": "10:30", "freq": "Sequence",
+     "days": "Mon", "run_after": _EX + "/cpt/CPT_Veeva_driver.sas"},
     {"study": "ABCD", "path": _EX, "file": "monthly_summary.sas", "time": "14:00", "freq": "Monthly",
-     "month_day": "5", "priority": "Medium"},
+     "month_day": "5"},
 ]
 
 
@@ -358,10 +371,10 @@ def create_schedule_export(schedules):
 
 # Admin backup workbook: one row per schedule, keyed by owner's Lilly ID
 ADMIN_BACKUP_HEADERS = ['User_ID', 'Study_Name', 'File_Path', 'File_Name', 'Start_Time',
-                        'Frequency', 'Days_of_Week', 'End_Date', 'Priority', 'Time_Zone', 'Active',
-                        'Day_of_Month', 'Week_Parity', 'Run_After']
+                        'Frequency', 'Days_of_Week', 'End_Date', 'Time_Zone', 'Active',
+                        'Day_of_Month', 'First_Run_Date', 'Second_Program']
 _ADMIN_BACKUP_KEYS = ['username', 'study', 'path', 'file', 'time',
-                      'freq', 'days', 'end_date', 'priority', 'tz', 'active',
+                      'freq', 'days', 'end_date', 'tz', 'active',
                       'month_day', 'week_parity', 'run_after']
 
 
@@ -380,7 +393,7 @@ def create_admin_backup_export(rows):
         values[_ADMIN_BACKUP_KEYS.index("active")] = "Yes" if r.get("active") else "No"
         ws.append(values)
 
-    widths = [12, 15, 60, 30, 12, 12, 20, 15, 10, 26, 8, 14, 12, 60]
+    widths = [12, 15, 60, 30, 12, 12, 20, 15, 26, 8, 14, 16, 70]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
 

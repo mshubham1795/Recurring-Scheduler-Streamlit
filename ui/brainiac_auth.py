@@ -114,7 +114,7 @@ def show_sync_note():
         getattr(st, note[0])(note[1])
 
 
-def run_now_brainiac(path: str, sched_id=None, tz: str = None) -> bool:
+def run_now_brainiac(path: str, sched_id=None, tz: str = None, then: str = "") -> bool:
     """Start a program on Brainiac now; shows the outcome. Returns True if started."""
     from core import brainiac_cron as bc
     from core.brainiac import describe_error
@@ -124,7 +124,7 @@ def run_now_brainiac(path: str, sched_id=None, tz: str = None) -> bool:
         return False
     try:
         with st.spinner("Starting on Brainiac..."):
-            bc.run_now(_user(), pw, path, sched_id=sched_id, tz=tz or current_tz())
+            bc.run_now(_user(), pw, path, sched_id=sched_id, tz=tz or current_tz(), then=then)
     except Exception as e:
         after_use(pw, e)
         st.error(f"Could not start: {describe_error(e)}")

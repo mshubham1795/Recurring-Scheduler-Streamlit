@@ -176,7 +176,7 @@ def restore_brainiac_users(usernames):
 # CRON ENTRIES (pure functions -- no SSH)
 # ============================================================================
 
-FREQUENCIES = ("Daily", "Weekly", "Biweekly", "Monthly", "After")
+FREQUENCIES = ("Daily", "Weekly", "Biweekly", "Monthly", "Sequence")
 
 
 def _day_nums(days: str) -> str:
@@ -195,7 +195,7 @@ def _cron_days(sched) -> str:
     """Mirror scheduler.should_run_today: Daily = Mon-Fri; Weekly = listed days."""
     freq = (sched.get("freq") or "Daily").lower()
     days = (sched.get("days") or "").strip()
-    if freq in ("weekly", "custom", "biweekly") and days:
+    if freq in ("weekly", "custom", "sequence") and days:
         return _day_nums(days)
     return "1-5"
 
@@ -218,34 +218,47 @@ def parse_month_days(value) -> str:
 
 
 def cron_fields(sched) -> tuple:
-    """(day_of_month, day_of_week, week_parity) for a schedule.
+    """(day_of_month, day_of_week, biweekly_start) for a schedule.
     Monthly leaves day-of-week as * -- cron would otherwise run when EITHER
-    field matches. Biweekly runs on the listed days in alternate ISO weeks."""
+    field matches. Biweekly: cron fires on the start date's weekday every
+    week; run_job.sh lets it through only every 14th day from the start date."""
     freq = (sched.get("freq") or "Daily").lower()
     if freq == "monthly":
         return parse_month_days(sched.get("month_day")), "*", ""
     if freq == "biweekly":
-        parity = str(sched.get("week_parity") or "").strip()
-        if parity not in ("0", "1"):
-            raise ValueError("Every-other-week needs a starting week")
-        return "*", _cron_days(sched), parity
+        start = biweekly_start(sched.get("week_parity"))
+        return "*", str((start.weekday() + 1) % 7), start.isoformat()
     return "*", _cron_days(sched), ""
 
 
-def week_parity_for(start_date) -> str:
-    """Parity of the ISO week containing start_date ('0' even, '1' odd),
-    the same number cron's  date +%V  gives on Brainiac."""
+def biweekly_start(value):
+    """The first run date of an every-other-week schedule (a date)."""
     from datetime import date as _date
-    if isinstance(start_date, str):
-        start_date = datetime.strptime(start_date[:10], "%Y-%m-%d").date()
-    if not isinstance(start_date, _date):
-        raise ValueError("start week must be a date")
-    return str(start_date.isocalendar()[1] % 2)
+    if isinstance(value, _date):
+        return value
+    try:
+        return datetime.strptime(str(value or "").strip()[:10], "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError("Every other week needs a first run date (YYYY-MM-DD)") from None
+
+
+def biweekly_runs(start, count=3) -> list:
+    """The first `count` run dates, for showing to the user."""
+    start = biweekly_start(start)
+    return [start + timedelta(days=14 * i) for i in range(count)]
 
 
 def program_key(sched) -> str:
-    """Full Linux path of a schedule's program (used to link 'After' jobs)."""
+    """Full Linux path of a schedule's program."""
     return sas_path(sched)
+
+
+def second_program(sched) -> str:
+    """Full Linux path of a Sequence's second program ('' if none)."""
+    p = to_linux((sched.get("run_after") or "").strip().strip('"'))
+    if p and not p.lower().endswith(".sas"):
+        p += ".sas"
+    return p
 
 
 def describe_when(sched) -> str:
@@ -256,10 +269,14 @@ def describe_when(sched) -> str:
         md = sched.get("month_day") or "?"
         return f"Monthly on day {md}"
     if freq == "Biweekly":
-        wk = "even" if str(sched.get("week_parity")) == "0" else "odd"
-        return f"Every other week ({days or 'Mon-Fri'}; {wk} weeks)"
-    if freq == "After":
-        return f"After {(sched.get('run_after') or '?').rsplit('/', 1)[-1]} succeeds"
+        try:
+            start = biweekly_start(sched.get("week_parity"))
+            return f"Every other {start:%A} from {start:%d-%b-%Y}"
+        except ValueError:
+            return "Every other week (no start date)"
+    if freq == "Sequence":
+        second = second_program(sched).rsplit("/", 1)[-1] or "?"
+        return f"{days or 'Mon-Fri'}; then {second} if it succeeds"
     if freq == "Weekly":
         return f"Weekly ({days})" if days else "Weekly (Mon-Fri)"
     return "Daily (Mon-Fri)"
@@ -280,19 +297,20 @@ def sas_path(sched) -> str:
     return to_linux(sched.get("path") or "").rstrip("/") + "/" + name
 
 
-def _helper_call(sched_id, path, end_date, tz, parity="") -> str:
+def _helper_call(sched_id, path, end_date, tz, start="") -> str:
     if "\n" in path or "\r" in path:
         raise ValueError("path contains a line break")
     return (f'/bin/bash -l "{HELPER}" {sched_id} {shlex.quote(path)} '
             f'{shlex.quote(end_date or "-")} {shlex.quote(tz)}'
-            + (f" {parity}" if parity else ""))
+            + (f" {start}" if start else ""))
 
 
-def _command(sched_id, path, end_date, tz=CRON_TZ, parity="", chain=()) -> str:
+def _command(sched_id, path, end_date, tz=CRON_TZ, start="", chain=()) -> str:
     """One crontab command. chain = [(id, path, end_date)] run in order after
     this one, each only if the previous succeeded (&&). A program that is
-    skipped (past its end date, off-week) exits 3, which also stops the chain."""
-    calls = [_helper_call(sched_id, path, end_date, tz, parity)]
+    skipped (past its end date, off-week) exits 3, which also stops the chain.
+    start: first run date of an every-other-week schedule."""
+    calls = [_helper_call(sched_id, path, end_date, tz, start)]
     calls += [_helper_call(cid, cpath, cend, tz) for cid, cpath, cend in chain]
     ids = ",".join([str(sched_id)] + [str(c[0]) for c in chain])
     cmd = " && ".join(calls) + f" # {BLOCK_TAG} id={ids} tz={tz}"
@@ -314,15 +332,7 @@ def desired_entries(user_id):
         (user_id,)).fetchall()
     groups, problems = {}, []
     scheds = [dict(r) for r in rows]
-    chains, problems = _build_chains(scheds)
-    for root_id, items in chains.items():
-        root = next((x for x in scheds if x["id"] == root_id), None)
-        if root and (root.get("freq") or "") == "After":
-            problems += [f"{c.get('file', '?')}: not scheduled because "
-                         f"{root.get('file', '?')} is not scheduled" for c in items]
     for s in scheds:
-        if (s.get("freq") or "") == "After":
-            continue
         tz = schedule_tz(s)
         end = (s.get("end_date") or "").strip()
         try:
@@ -330,11 +340,15 @@ def desired_entries(user_id):
             if end and end < datetime.now(zone).strftime("%Y-%m-%d"):
                 continue
             hour, minute = _cron_time(s.get("time"))
-            dom, dow, parity = cron_fields(s)
-            chain = [(c["id"], sas_path(c), (c.get("end_date") or "").strip())
-                     for c in chains.get(s["id"], [])]
+            dom, dow, bstart = cron_fields(s)
+            chain = []
+            if (s.get("freq") or "") == "Sequence":
+                second = second_program(s)
+                if not second.startswith("/"):
+                    raise ValueError("Sequence needs the second program's full path")
+                chain = [(f"{s['id']}b", second, end)]
             line = (f"{minute} {hour} {dom} * {dow} "
-                    f"{_command(s['id'], sas_path(s), end, tz, parity, chain)}")
+                    f"{_command(s['id'], sas_path(s), end, tz, bstart, chain)}")
             groups.setdefault(tz, []).append((line, end))
         except Exception as e:
             problems.append(f"{s.get('file', '?')} at {s.get('time', '?')}: {e}")
@@ -343,60 +357,6 @@ def desired_entries(user_id):
         entries.append((f"CRON_TZ={tz}", ""))
         entries += groups[tz]
     return entries, problems
-
-
-def _build_chains(scheds):
-    """For each timed schedule id: the 'After' schedules that follow it, in
-    order (A -> B -> C). Returns ({root_id: [sched, ...]}, problems)."""
-    by_prog = {}
-    for s in scheds:
-        by_prog.setdefault(program_key(s), s)
-    problems, parent = [], {}
-    for s in scheds:
-        if (s.get("freq") or "") != "After":
-            continue
-        target = to_linux((s.get("run_after") or "").strip())
-        if target and not target.lower().endswith(".sas"):
-            target += ".sas"
-        p = by_prog.get(target)
-        if not p or p["id"] == s["id"]:
-            problems.append(f"{s.get('file', '?')}: runs after '{target or '?'}', which is not "
-                            f"an active schedule of yours -- not scheduled")
-            continue
-        parent[s["id"]] = p
-    chains = {}
-    for s in scheds:
-        if s["id"] not in parent:
-            continue
-        seen, node = {s["id"]}, parent[s["id"]]
-        path = [s]
-        while node["id"] in parent:                 # walk up to the timed root
-            if node["id"] in seen:
-                problems.append(f"{s.get('file', '?')}: 'runs after' links form a loop -- not scheduled")
-                path = None
-                break
-            seen.add(node["id"])
-            path.insert(0, node)
-            node = parent[node["id"]]
-        if path is None:
-            continue
-        chains.setdefault(node["id"], [])
-        for item in path:
-            if item not in chains[node["id"]]:
-                chains[node["id"]].append(item)
-    # order each chain by dependency (parents before children)
-    for root, items in chains.items():
-        ordered, done = [], {root}
-        while items:
-            nxt = [i for i in items if parent[i["id"]]["id"] in done]
-            if not nxt:
-                break
-            for i in nxt:
-                ordered.append(i)
-                done.add(i["id"])
-                items.remove(i)
-        chains[root] = ordered
-    return chains, problems
 
 
 def job_count(entries) -> int:
@@ -504,11 +464,11 @@ _HELPER_TEMPLATE = r"""#!/bin/bash
 # Installed by the Recurring Scheduler app (overwritten on every sync -- do not edit).
 # Runs one scheduled SAS program the same way CLUWE's cron entries do, checks the
 # SAS log, emails the result and appends a line to history.log.
-# Usage: run_job.sh <schedule_id> <sas_file> <end_date YYYY-MM-DD | -> [time zone] [week parity 0|1]
+# Usage: run_job.sh <schedule_id> <sas_file> <end_date YYYY-MM-DD | -> [time zone] [every-other-week start YYYY-MM-DD]
 # Exit codes: 0 = ran and succeeded (SUCCESS/WARNING), 1 = failed, 3 = skipped
 # (past end date / off-week / already claimed). Programs chained with && after
 # this one therefore only run when it really ran and did not fail.
-SCHED_ID="$1"; SAS_FILE="$2"; END_DATE="${3:--}"; JOB_TZ="${4:-__TZ__}"; PARITY="${5:-}"
+SCHED_ID="$1"; SAS_FILE="$2"; END_DATE="${3:--}"; JOB_TZ="${4:-__TZ__}"; BIWEEK_START="${5:-}"
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; HIST="$BASE/history.log"; RUNS="$BASE/runs"
 mkdir -p "$RUNS"
 ist() { TZ=__TZ__ date "$@"; }
@@ -517,8 +477,12 @@ ist() { TZ=__TZ__ date "$@"; }
 # removes the entry at the next sync
 if [ "$END_DATE" != "-" ] && [[ "$(TZ="$JOB_TZ" date +%F)" > "$END_DATE" ]]; then exit 3; fi
 
-# Every other week: run only in ISO weeks with the chosen parity (10# = no octal)
-if [ -n "$PARITY" ] && [ $(( 10#$(TZ="$JOB_TZ" date +%V) % 2 )) -ne "$PARITY" ]; then exit 3; fi
+# Every other week: run only on days that are a multiple of 14 days after the
+# first run date (calendar days, so it is unaffected by year ends / week numbers)
+if [ -n "$BIWEEK_START" ]; then
+    DAYS=$(( ( $(date -u -d "$(TZ="$JOB_TZ" date +%F)" +%s) - $(date -u -d "$BIWEEK_START" +%s) ) / 86400 ))
+    if [ "$DAYS" -lt 0 ] || [ $(( DAYS % 14 )) -ne 0 ]; then exit 3; fi
+fi
 
 # One-time jobs (ids C...) may be started by cron AND by the app (when the entry
 # was written too close to its minute); mkdir is atomic, so only one run goes ahead.
@@ -704,12 +668,13 @@ def _import_history(user_id, rows) -> int:
     conn = get_connection()
     added, newest = 0, since
     for r in rows:
-        if not r["sched_id"].isdigit() or r["stamp"] < since:
+        m = re.fullmatch(r"(\d+)(b?)", r["sched_id"])
+        if not m or r["stamp"] < since:
             continue
-        sid = int(r["sched_id"])
+        sid, second = int(m.group(1)), bool(m.group(2))
         sched = conn.execute("SELECT id, study, file FROM schedules WHERE id = ? AND owner_id = ?",
                              (sid, user_id)).fetchone()
-        file_name = sched["file"] if sched else r["file"].rsplit("/", 1)[-1]
+        file_name = (sched["file"] if sched and not second else r["file"].rsplit("/", 1)[-1])
         msg = f"Brainiac cron: {r['detail']}"[:500]
         dup = conn.execute("SELECT 1 FROM execution_log WHERE owner_id = ? AND executed_at = ? "
                            "AND file_name = ? AND message LIKE 'Brainiac cron:%'",
@@ -1039,7 +1004,8 @@ def custom_jobs_status(username: str, password: str, remove_ids=()) -> dict:
 # RUN NOW (Brainiac mode)
 # ============================================================================
 
-def run_now(username: str, password: str, path: str, sched_id=None, tz: str = CRON_TZ) -> dict:
+def run_now(username: str, password: str, path: str, sched_id=None, tz: str = CRON_TZ,
+            then: str = "") -> dict:
     """Start a program on Brainiac immediately (detached), through run_job.sh,
     so it gets the same log check, email and history line as cron runs.
     sched_id: a saved schedule's id (its result is then imported into the
@@ -1058,8 +1024,12 @@ def run_now(username: str, password: str, path: str, sched_id=None, tz: str = CR
             if readable.strip() != "yes":
                 raise BrainiacError(f"{path} is missing or not readable on Brainiac")
             stage = "starting the job"
-            ssh.run(f'nohup setsid /bin/bash -l "{HELPER}" {shlex.quote(job_id)} {shlex.quote(path)} - '
-                    f'{shlex.quote(tz)} </dev/null >/dev/null 2>&1 &', check=True)
+            cmd = _helper_call(job_id, path, "", tz)
+            if then:
+                then = to_linux(then.strip().strip('"'))
+                cmd += " && " + _helper_call(f"{job_id}b", then, "", tz)
+            ssh.run(f"nohup setsid /bin/bash -c {shlex.quote(cmd)} </dev/null >/dev/null 2>&1 &",
+                    check=True)
     except BrainiacError as e:
         raise BrainiacError(f"Failed while {stage}: {describe_error(e)}") from None
     except Exception as e:

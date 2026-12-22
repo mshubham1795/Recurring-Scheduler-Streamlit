@@ -7,7 +7,7 @@ from core.user_session import get_session_pool
 from core.paths import to_linux
 from ui.brainiac_auth import tz_short, sync_after_change, show_sync_note, run_now_brainiac
 from core.brainiac_cron import (brainiac_only, schedule_tz, describe_when, parse_month_days,
-                                 week_parity_for, program_key)
+                                 biweekly_start, second_program)
 
 
 def render():
@@ -104,14 +104,15 @@ def render():
             st.markdown(f"**{sched.get('study', '')}**")
         with cols[1]:
             fp = (sched.get('path', '') + '/' if sched.get('path') else '') + sched.get('file', '')
+            if sched.get("freq") == "Sequence":
+                fp += f"  \n⤷ then {second_program(sched)}"
             st.write(fp)
         with cols[2]:
-            st.write(f"{sched.get('time', '')} {tz_short(schedule_tz(sched))}"
-                     if sched.get("freq") != "After" else "--")
+            st.write(f"{sched.get('time', '')} {tz_short(schedule_tz(sched))}")
         with cols[3]:
             st.write(sched.get('freq', ''))
         with cols[4]:
-            st.write(describe_when(sched) if sched.get("freq") in ("Biweekly", "Monthly", "After")
+            st.write(describe_when(sched) if sched.get("freq") in ("Biweekly", "Monthly", "Sequence")
                      else (sched.get('days', '') or '--'))
         with cols[5]:
             st.write(sched.get('endDate', '') or 'No end')
@@ -138,32 +139,35 @@ def _render_edit_form(idx, sched):
     st.markdown("---")
     st.markdown(f"**Edit: {sched.get('study', '')} / {sched.get('file', '')}**")
 
+    freq_options = ["Daily", "Weekly"] + (["Biweekly", "Monthly", "Sequence"] if brainiac_only() else [])
+    cur = sched.get("freq", "Daily")
+    fkey = f"edit_freq_{idx}"
+    if st.session_state.get(fkey) not in freq_options:
+        st.session_state[fkey] = cur if cur in freq_options else "Daily"
+    new_freq = st.session_state[fkey]
+    new_mday = new_bdate = None
+    new_program2 = ""
+
     col1, col2, col3, col4, col5 = st.columns(5)
     with col1:
         current_program = (sched.get('path', '') + '/' if sched.get('path') else '') + sched.get('file', '')
-        new_program = st.text_input("Program (path/file.sas)", value=current_program,
+        new_program = st.text_input("Program 1 (path/file.sas)" if new_freq == "Sequence"
+                                    else "Program (path/file.sas)", value=current_program,
                                     key=f"edit_program_{idx}")
-    with col3:
-        freq_options = ["Daily", "Weekly"] + (["Biweekly", "Monthly", "After"] if brainiac_only() else [])
-        cur = sched.get("freq", "Daily")
-        freq_idx = freq_options.index(cur) if cur in freq_options else 0
-        new_freq = st.selectbox("Frequency", freq_options, index=freq_idx,
-                               key=f"edit_freq_{idx}")
     with col2:
-        if new_freq == "After":
-            new_time = ""
-            others = [p for p in _my_programs() if p != program_key(sched)]
-            cur_after = sched.get("run_after", "")
-            new_after = st.selectbox("Runs after", others,
-                                     index=others.index(cur_after) if cur_after in others else 0,
-                                     key=f"edit_after_{idx}") if others else None
-        else:
-            new_after = None
-            new_time = st.text_input("Time (HH:MM)", value=sched.get("time", ""),
-                                    key=f"edit_time_{idx}")
-    new_mday = new_week = None
+        if new_freq == "Biweekly":
+            try:
+                cur_start = biweekly_start(sched.get("week_parity"))
+            except ValueError:
+                cur_start = None
+            new_bdate = st.date_input("First run date", value=cur_start or "today",
+                                      key=f"edit_bdate_{idx}", format="DD/MM/YYYY")
+        new_time = st.text_input("Time (HH:MM)", value=sched.get("time", ""),
+                                 key=f"edit_time_{idx}")
+    with col3:
+        st.selectbox("Frequency", freq_options, key=fkey, filter_mode=None)
     with col4:
-        if new_freq in ("Weekly", "Biweekly"):
+        if new_freq in ("Weekly", "Sequence"):
             new_days = st.text_input("Days", value=sched.get("days", ""),
                                     key=f"edit_days_{idx}")
         elif new_freq == "Monthly":
@@ -171,14 +175,15 @@ def _render_edit_form(idx, sched):
             new_mday = st.text_input("Day(s) of month", value=sched.get("month_day", ""),
                                      key=f"edit_mday_{idx}")
         else:
-            new_days = st.text_input("Days", value="", placeholder="N/A (Mon-Fri)",
-                                    key=f"edit_days_{idx}", disabled=True)
-    if new_freq == "Biweekly":
-        new_week = st.date_input("A day in a week it runs", value="today", key=f"edit_week_{idx}",
-                                 help="Runs every other week counting from this week.")
+            new_days = ""
+            st.text_input("Days", value="", disabled=True, key=f"edit_days_off_{idx}_{new_freq}",
+                          placeholder="Mon-Fri" if new_freq == "Daily" else "Every other week")
     with col5:
         new_end = st.text_input("End Date (YYYY-MM-DD)", value=sched.get("endDate", ""),
                                key=f"edit_end_{idx}")
+    if new_freq == "Sequence":
+        new_program2 = st.text_input("Program 2 (path/file.sas) -- runs only if program 1 succeeds",
+                                     value=second_program(sched), key=f"edit_program2_{idx}")
 
     c1, c2 = st.columns(2)
     with c1:
@@ -189,16 +194,19 @@ def _render_edit_form(idx, sched):
                 if new_freq == "Monthly":
                     extra["month_day"] = parse_month_days(new_mday)
                 elif new_freq == "Biweekly":
-                    extra["week_parity"] = week_parity_for(new_week)
-                elif new_freq == "After":
-                    if not new_after:
-                        raise ValueError("No other active schedule to run after.")
-                    extra["run_after"] = new_after
+                    extra["week_parity"] = biweekly_start(new_bdate).isoformat()
+                elif new_freq == "Sequence":
+                    p2 = to_linux(new_program2.strip().strip('"'))
+                    if not p2.startswith("/"):
+                        raise ValueError("Program 2 needs its full path (/lillyce/... or Z:\\...)")
+                    if not p2.lower().endswith(".sas"):
+                        p2 += ".sas"
+                    extra["run_after"] = p2
             except ValueError as e:
                 err = str(e)
             if err:
                 st.error(err)
-            elif new_freq != "After" and (not new_time or not re.match(r'^\d{1,2}:\d{2}$', new_time.strip())):
+            elif not new_time or not re.match(r'^\d{1,2}:\d{2}$', new_time.strip()):
                 st.error("Time must be HH:MM format.")
             elif not new_program.strip():
                 st.error("Program path/file is required.")
@@ -214,7 +222,7 @@ def _render_edit_form(idx, sched):
                     update_schedule(schedule_id, {
                         "path": new_path,
                         "file": new_file,
-                        "time": (new_time or "").strip(),
+                        "time": new_time.strip(),
                         "freq": new_freq,
                         "days": (new_days or "").strip(),
                         "end_date": new_end.strip(),
@@ -243,7 +251,8 @@ def _run_now(sched):
         file_name += ".sas"
     linux_path = to_linux(sched.get("path", "")).rstrip("/") + "/" + file_name
     if brainiac_only():
-        if run_now_brainiac(linux_path, sched_id=sched.get("id"), tz=schedule_tz(sched)):
+        then = second_program(sched) if sched.get("freq") == "Sequence" else ""
+        if run_now_brainiac(linux_path, sched_id=sched.get("id"), tz=schedule_tz(sched), then=then):
             st.toast(f"✅ {sched.get('study', '')}/{sched.get('file', '')} started on Brainiac "
                      f"— you will get an email with the result")
         return
@@ -279,13 +288,3 @@ def _deactivate(sched):
     sync_after_change()
     st.toast("Deactivated and moved to Inactive tab")
     st.rerun()
-
-
-def _my_programs() -> list:
-    owner_id = st.session_state.get("user_id")
-    progs = []
-    for s in load_active_schedules(owner_id) if owner_id else []:
-        p = program_key(s)
-        if p not in progs:
-            progs.append(p)
-    return progs

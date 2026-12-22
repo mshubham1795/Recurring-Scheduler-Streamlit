@@ -14,18 +14,17 @@ from core.paths import to_linux, extract_study_from_path
 from ui.components import priority_pill, warning_icon
 from ui.brainiac_auth import (current_tz, tz_short, sync_after_change, show_sync_note,
                               run_now_brainiac)
-from core.brainiac_cron import (brainiac_only, describe_when, parse_month_days, week_parity_for,
-                                 program_key)
+from core.brainiac_cron import brainiac_only, describe_when, parse_month_days
 
 _FREQ_LABELS = {"Daily": "Daily (Mon-Fri)", "Weekly": "Weekly (chosen days)",
                 "Biweekly": "Every other week", "Monthly": "Monthly (day of month)",
-                "After": "After another program succeeds", "Run Now": "Run Now"}
+                "Sequence": "Two programs in sequence", "Run Now": "Run Now"}
 
 
 def _freq_options():
     base = ["Daily", "Weekly"]
     if brainiac_only():
-        base += ["Biweekly", "Monthly", "After"]
+        base += ["Biweekly", "Monthly", "Sequence"]
     return base + ["Run Now"]
 
 
@@ -143,7 +142,7 @@ def _render_job_table():
     for i, job in enumerate(jobs):
         blocked = _blocked(job)
 
-        cols = st.columns([0.5, 1.5, 3, 1, 1.5, 1, 1, 1.5])
+        cols = st.columns([0.5, 1.5, 3.5, 1, 2, 1.2, 1.5])
 
         with cols[0]:
             if not blocked:
@@ -161,6 +160,8 @@ def _render_job_table():
 
         with cols[2]:
             fp = (job['path'] + '/' if job['path'] else '') + job['file']
+            if job.get("run_after"):
+                fp += f"  \n⤷ then {job['run_after']}"
             st.write(fp)
 
         with cols[3]:
@@ -176,9 +177,6 @@ def _render_job_table():
             st.write(job.get('endDate') or 'No end')
 
         with cols[6]:
-            st.write(job.get("priority", "Medium"))
-
-        with cols[7]:
             if blocked:
                 reasons = []
                 if job.get("timeWarn"):
@@ -359,8 +357,10 @@ def _render_add_task():
         st.session_state["at_file"] = ""
         st.session_state["at_time"] = ""
         st.session_state["at_days"] = ""
+        st.session_state["at_path2"] = ""
+        st.session_state["at_file2"] = ""
+        st.session_state["at_mday"] = ""
         st.session_state["at_freq"] = "Daily"
-        st.session_state["at_priority"] = "Medium"
         st.session_state["_clear_add_form"] = False
 
     st.markdown(
@@ -393,82 +393,99 @@ def _render_add_task():
             st.session_state["at_study"] = _auto_study
     st.session_state["_prev_at_path"] = _cur_path
 
-    # Frequency sits outside the form so the fields below match it
+    # A bordered panel (not st.form) so the fields follow the Frequency choice
     if st.session_state.get("at_freq") not in _freq_options():
         st.session_state["at_freq"] = "Daily"
-    freq = st.selectbox("Frequency", _freq_options(), key="at_freq",
-                        format_func=lambda f: _FREQ_LABELS.get(f, f))
-    month_day = start_week = run_after = None
-    days = ""
+    month_day = start_date = None
+    days = file_path2 = file_name2 = ""
 
-    with st.form("add_task_form", clear_on_submit=False):
+    with st.container(border=True):
+        freq = st.session_state["at_freq"]
+        seq = freq == "Sequence"
         col1, col2, col3 = st.columns(3)
         with col1:
             study = st.text_input("Study", placeholder="XXXX", key="at_study")
         with col2:
-            file_path = st.text_input("File Path", placeholder="/lillyce/qa/...", key="at_path")
+            file_path = st.text_input("File Path 1" if seq else "File Path",
+                                      placeholder="/lillyce/qa/...", key="at_path")
         with col3:
-            file_name = st.text_input("File Name", placeholder="check.sas", key="at_file")
+            file_name = st.text_input("File Name 1" if seq else "File Name",
+                                      placeholder="check.sas", key="at_file")
+        if seq:
+            s1, s2, s3 = st.columns(3)
+            with s1:
+                st.markdown("<div style='padding-top:34px;color:#555;font-size:13px;'>"
+                            "⤷ then, only if program 1 succeeds (exit 0):</div>",
+                            unsafe_allow_html=True)
+            with s2:
+                file_path2 = st.text_input("File Path 2", placeholder="/lillyce/qa/...",
+                                           key="at_path2")
+            with s3:
+                file_name2 = st.text_input("File Name 2", placeholder="next.sas", key="at_file2")
 
         col5, col6, col7, col8 = st.columns(4)
         with col5:
-            if freq == "After":
-                time_val = ""
-                run_after = st.selectbox("Runs after (must succeed first)", _my_programs(),
-                                         key="at_after",
-                                         help="Starts right after this program finishes without "
-                                              "errors, on that program's schedule.")
-            else:
-                time_val = st.text_input(f"Time (HH:MM, {tz_short(current_tz())})",
-                                         placeholder="10:00 (ignored for Run Now)", key="at_time")
+            if freq == "Biweekly":
+                start_date = st.date_input("First run date", value="today", key="at_bdate",
+                                           format="DD/MM/YYYY",
+                                           help="Runs on this date, then every 14 days "
+                                                "(same weekday, every other week).")
+            time_val = st.text_input(f"Time (HH:MM, {tz_short(current_tz())})",
+                                     placeholder="10:00 (ignored for Run Now)", key="at_time")
         with col6:
-            if freq in ("Weekly", "Biweekly"):
-                days = st.text_input("Days", placeholder="Mon, Wed, Thu"
-                                     + (" (blank = Mon-Fri)" if freq == "Biweekly" else ""),
-                                     key="at_days")
+            if freq in ("Weekly", "Sequence"):
+                days = st.text_input("Days", key="at_days",
+                                     placeholder="Mon, Wed, Thu" + (" (blank = Mon-Fri)" if seq else ""))
             elif freq == "Monthly":
                 month_day = st.text_input("Day(s) of month", placeholder="5  or  1, 15",
                                           key="at_mday",
                                           help="Months without that day (e.g. 31) are skipped.")
+            elif freq == "Biweekly":
+                st.text_input("Days", disabled=True, key=f"at_days_bw_{start_date}",
+                              value=f"Every other {start_date:%A}" if start_date else "")
             else:
                 st.text_input("Days", value="", placeholder="Mon-Fri" if freq == "Daily" else "--",
                               disabled=True, key=f"at_days_off_{freq}")
         with col7:
             end_date = st.date_input("End Date (optional)", value=None, key="at_end")
         with col8:
-            # Initialize default only once (session state is sole source of truth)
-            if "at_priority" not in st.session_state:
-                st.session_state["at_priority"] = "Medium"
-            priority = st.selectbox("Priority", ["High", "Medium", "Low"], key="at_priority")
-
-        if freq == "Biweekly":
-            start_week = st.date_input("First week it runs (any day in that week)",
-                                       value="today", key="at_week",
-                                       help="It then runs every other week after that one.")
+            st.selectbox("Frequency", _freq_options(), key="at_freq", filter_mode=None,
+                         format_func=lambda f: _FREQ_LABELS.get(f, f))
+        if freq == "Biweekly" and start_date:
+            from core.brainiac_cron import biweekly_runs
+            st.caption("Runs on: " + ", ".join(f"{d:%a %d-%b-%Y}" for d in biweekly_runs(start_date, 4))
+                       + " ...")
 
         btn_col1, btn_col2 = st.columns([1, 5])
         with btn_col1:
-            submitted = st.form_submit_button("Add Task", type="primary", use_container_width=True)
+            submitted = st.button("Add Task", type="primary", use_container_width=True,
+                                  key="at_submit")
 
-    # --- Submission logic (outside st.form so st.rerun / st.spinner work) ---
+    # --- Submission logic ---
     if submitted:
         # Auto-populate study from path at submit time if study is empty
         if file_path and not study:
             _auto = extract_study_from_path(file_path.strip())
             if _auto:
                 study = _auto
-                st.session_state["at_study"] = _auto
 
-        if not file_name:
-            st.error("File name is required.")
-        elif not study:
-            st.error("Study name is required.")
-        elif freq == "Run Now":
-            # Run Now: start immediately (Brainiac or CLUWE), don't save to database
-            fn = file_name.strip()
+        def _full(path, name):
+            fn = (name or "").strip()
             if fn and not fn.lower().endswith(".sas"):
                 fn += ".sas"
-            linux_path = to_linux(file_path.strip()).rstrip("/") + "/" + fn
+            return to_linux((path or "").strip()).rstrip("/") + "/" + fn
+
+        if not file_name:
+            st.error("File name is required." if not seq else "File Name 1 is required.")
+        elif not study:
+            st.error("Study name is required.")
+        elif seq and not (file_name2 or "").strip():
+            st.error("File Name 2 is required for a sequence.")
+        elif seq and _full(file_path, file_name) == _full(file_path2 or file_path, file_name2):
+            st.error("Program 2 must be different from program 1.")
+        elif freq == "Run Now":
+            # Run Now: start immediately (Brainiac or CLUWE), don't save to database
+            linux_path = _full(file_path, file_name)
             if brainiac_only():
                 if run_now_brainiac(linux_path):
                     st.session_state["_clear_add_form"] = True
@@ -493,29 +510,29 @@ def _render_add_task():
                 if freq == "Monthly":
                     extra["month_day"] = parse_month_days(month_day)
                 elif freq == "Biweekly":
-                    extra["week_parity"] = week_parity_for(start_week)
-                elif freq == "After":
-                    if not run_after:
-                        raise ValueError("Add the program it runs after first, then pick it here.")
-                    extra["run_after"] = run_after
+                    if not start_date:
+                        raise ValueError("Pick the first run date.")
+                    extra["week_parity"] = start_date.isoformat()
+                elif seq:
+                    extra["run_after"] = _full(file_path2 or file_path, file_name2)
             except ValueError as e:
                 err = str(e)
             if err:
                 st.error(err)
-            elif freq != "After" and (not time_val or not time_val.strip()):
+            elif not time_val or not time_val.strip():
                 st.error("Time is required (HH:MM format) for scheduled tasks.")
-            elif freq != "After" and not re.match(r'^\d{1,2}:\d{2}$', time_val.strip()):
+            elif not re.match(r'^\d{1,2}:\d{2}$', time_val.strip()):
                 st.error("Time must be HH:MM format (24-hour).")
             else:
                 new_sched = {
                     "study": study.strip(),
                     "path": to_linux(file_path.strip()),
                     "file": file_name.strip(),
-                    "time": (time_val or "").strip(),
+                    "time": time_val.strip(),
                     "freq": freq,
-                    "days": days.strip() if freq in ("Weekly", "Biweekly") else "",
+                    "days": days.strip() if freq in ("Weekly", "Sequence") else "",
                     "endDate": str(end_date) if end_date else "",
-                    "priority": priority,
+                    "priority": "Medium",
                     "tz": current_tz(),
                     "active": True,
                     **extra,
@@ -527,11 +544,10 @@ def _render_add_task():
                 else:
                     save_schedule(1, new_sched)
                 sync_after_change()
-                # Flag to clear form on next rerun (before widgets render)
                 st.session_state["_clear_add_form"] = True
-                when = (describe_when(new_sched) if freq == "After" else
-                        f"at {time_val} {tz_short(current_tz())}, {describe_when(new_sched)}")
-                st.session_state["_add_task_success"] = f"✅ Task added: {study}/{file_name} {when}"
+                st.session_state["_add_task_success"] = (
+                    f"✅ Task added: {study}/{file_name} at {time_val} {tz_short(current_tz())}, "
+                    f"{describe_when(new_sched)}")
                 st.rerun()
 
 
@@ -574,7 +590,7 @@ def _save_recurring(job_list):
         "freq": j["freq"],
         "days": j.get("days", ""),
         "endDate": j.get("endDate", ""),
-        "priority": j.get("priority", "Medium"),
+        "priority": "Medium",
         "tz": current_tz(),
         "month_day": j.get("month_day", ""),
         "week_parity": j.get("week_parity", ""),
@@ -593,15 +609,3 @@ def _save_recurring(job_list):
 def _blocked(job) -> bool:
     return bool(job.get("timeWarn") or job.get("spaceWarn") or job.get("expiredWarn")
                 or job.get("ruleWarn"))
-
-
-def _my_programs() -> list:
-    """Full paths of the user's active schedules (choices for 'Runs after')."""
-    from core.persistence import load_active_schedules
-    owner_id = st.session_state.get("user_id")
-    progs = []
-    for s in load_active_schedules(owner_id) if owner_id else []:
-        p = program_key(s)
-        if p not in progs:
-            progs.append(p)
-    return progs

@@ -47,7 +47,7 @@ def render():
         with cols[3]:
             st.write(sched.get('freq', ''))
         with cols[4]:
-            st.write(describe_when(sched) if sched.get("freq") in ("Biweekly", "Monthly", "After")
+            st.write(describe_when(sched) if sched.get("freq") in ("Biweekly", "Monthly", "Sequence")
                      else (sched.get('days', '') or '--'))
         with cols[5]:
             st.write(sched.get('endDate', '') or '--')

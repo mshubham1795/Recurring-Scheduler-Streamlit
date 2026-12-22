@@ -279,8 +279,7 @@ def restore_schedules(rows: list) -> tuple:
     added = skipped = 0
     for r in rows:
         username = str(r.get("username", "")).strip()
-        if (not username or not r.get("path") or not r.get("file")
-                or (not r.get("time") and r.get("freq") != "After")):
+        if not username or not r.get("path") or not r.get("file") or not r.get("time"):
             skipped += 1
             continue
         owner_id = _ensure_user(conn, username)

@@ -45,18 +45,17 @@ Schedules saved before this existed are treated as IST.
 
 ## Frequencies (Brainiac execution)
 
-| Frequency | Extra field | Crontab |
+| Frequency | Extra fields | Crontab |
 |---|---|---|
 | Daily | -- | `M H * * 1-5` |
 | Weekly | Days_of_Week | `M H * * <days>` |
-| Biweekly | Days_of_Week (blank = Mon-Fri), Start_Week | `M H * * <days>`; run_job.sh runs only in ISO weeks (`date +%V`) of the chosen parity |
+| Biweekly (every other week) | First_Run_Date | `M H * * <weekday of that date>`; run_job.sh runs only when today is a multiple of 14 days after First_Run_Date (25-Dec, 08-Jan, 22-Jan ...) |
 | Monthly | Day_of_Month (e.g. `5` or `1,15`) | `M H <day> * *` (day-of-week left `*`, since cron ORs the two fields) |
-| After | Run_After = full path of another schedule's program | joined to that program's line with `&&`; runs only if it succeeded |
+| Sequence | File_Path_2 / File_Name_2 (+ Days_of_Week, blank = Mon-Fri) | `M H * * <days> run program 1 && run program 2` -- program 2 runs only if program 1 succeeded |
 
 run_job.sh exits 0 on success/warnings, 1 on failure and 3 when it skipped
-(end date passed, off-week), so a chain stops at the first failed or skipped
-program. Chains can be several programs long; links to a program that is not
-an active schedule, or loops, are reported and not scheduled.
+(end date passed, off-week), so program 2 of a sequence never runs after a
+failed or skipped program 1.
 
 ## Brainiac Cron (optional, per user)
 
