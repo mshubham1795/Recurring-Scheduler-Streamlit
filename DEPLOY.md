@@ -30,6 +30,7 @@ recurring schedules to resume.
 | `SCHEDULER_BRAINIAC_USERS` | Optional | Lilly IDs who may switch their schedules to Brainiac cron (comma-separated, or `*` for everyone). Default: admins only. |
 | `SCHEDULER_BRAINIAC_HOST` | Optional | Brainiac cron host. Default: `brainiac-cron-03` |
 | `SCHEDULER_BRAINIAC_APPSERVER` | Optional | `--appServer` passed to the SAS launcher. Default: `SASApp94L` (same as CLUWE's cron entries) |
+| `SCHEDULER_BRAINIAC_SAS_OPTIONS` | Optional | Extra SAS options added after the program on Brainiac runs. Default: `-log /dev/null` (no default SAS log; PROC PRINTTO logs are unaffected). Set to empty to restore the default log |
 
 ## Brainiac Cron (optional, per user)
 

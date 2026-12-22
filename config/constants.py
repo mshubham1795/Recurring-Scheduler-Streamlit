@@ -63,6 +63,9 @@ BRAINIAC_PORT = int(os.environ.get("SCHEDULER_BRAINIAC_PORT", "22"))
 # Same launch command CLUWE's own cron entries use on Brainiac
 BRAINIAC_SAS_LAUNCHER = os.environ.get("SCHEDULER_BRAINIAC_SAS", "/lrlhps/apps/sas/sas")
 BRAINIAC_APP_SERVER = os.environ.get("SCHEDULER_BRAINIAC_APPSERVER", "SASApp94L")
+# Extra SAS options for Brainiac runs. Default: no default SAS log (code that uses
+# PROC PRINTTO still writes its own). Set to "" to get the default log back.
+BRAINIAC_SAS_OPTIONS = os.environ.get("SCHEDULER_BRAINIAC_SAS_OPTIONS", "-log /dev/null")
 # Schedule times are IST; cron entries use this zone via CRON_TZ
 CRON_TZ = os.environ.get("SCHEDULER_CRON_TZ", "Asia/Kolkata")
 

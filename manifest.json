@@ -21,7 +21,7 @@
       "checksum": "532ed8da5091afe8dce1a4d8f861d443"
     },
     "DEPLOY.md": {
-      "checksum": "7b62f5643bb5de0f45959c47e7c037d8"
+      "checksum": "3a63d9587c51782df5d3014c2d3f7645"
     },
     "requirements.txt": {
       "checksum": "11f7e5addc853040fd2548bfba4ff98c"
@@ -30,7 +30,7 @@
       "checksum": "6da283964a3bd9b973be3091bb5480be"
     },
     "config/constants.py": {
-      "checksum": "77daed6b01b83f91b3904699b04b3913"
+      "checksum": "bf5e3ad4dc5757ff925a8d4311e3f6f2"
     },
     "config/__init__.py": {
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
@@ -129,7 +129,7 @@
       "checksum": "ab0022892e4c7f209b38fda58dc92711"
     },
     "core/brainiac_cron.py": {
-      "checksum": "6b0c0e8ef9eaa7e695151cc5af0ad6ee"
+      "checksum": "bc37401eb89387fdf101b98f8c0e17bb"
     },
     "ui/brainiac_panel.py": {
       "checksum": "8b77ad1fc071504bed64ab5a13d2ca0d"

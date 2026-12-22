@@ -32,7 +32,7 @@ import logging
 import threading
 from datetime import datetime, timedelta, timezone
 
-from config.constants import (BRAINIAC_SAS_LAUNCHER, BRAINIAC_APP_SERVER, CRON_TZ,
+from config.constants import (BRAINIAC_SAS_LAUNCHER, BRAINIAC_APP_SERVER, CRON_TZ, BRAINIAC_SAS_OPTIONS,
                               TZ_OFFSET_HOURS, BRAINIAC_USERS, BRAINIAC_ALL_USERS)
 from core.database import get_connection
 from core.paths import to_linux
@@ -325,13 +325,16 @@ if [ ! -r "$SAS_FILE" ]; then
 fi
 
 touch "$MARK"
-# sas.pl writes the SAS log to the directory it starts in and waits for the
-# Grid job to finish (its default). Start in the program's folder so the log
-# lands beside the .sas file; fall back to $HOME like CLUWE's cron runs.
+# sas.pl waits for the Grid job to finish (its default). Start in the program's
+# folder so relative paths in the code resolve as usual; fall back to $HOME.
 if [ -w "$DIR" ]; then RUNDIR="$DIR"; else RUNDIR="$HOME"; fi
 cd "$RUNDIR" || cd "$HOME"
-echo "# run_job.sh: cwd=$(pwd) started=$STAMP" > "$OUT"
-__LAUNCHER__ ${RS_VERBOSE:+--verbose} --appServer __APPSERVER__ "$SAS_FILE" >> "$OUT" 2>&1
+# Extra SAS options. Default "-log /dev/null": SAS writes no default log, so
+# programs that use PROC PRINTTO keep only their own log at their own path.
+SAS_OPTS=(__SASOPTS__)
+NOLOG=0; [[ " ${SAS_OPTS[*]} " == *" /dev/null "* ]] && NOLOG=1
+echo "# run_job.sh: cwd=$(pwd) started=$STAMP sas_opts=${SAS_OPTS[*]:-none}" > "$OUT"
+__LAUNCHER__ ${RS_VERBOSE:+--verbose} --appServer __APPSERVER__ "$SAS_FILE" "${SAS_OPTS[@]}" >> "$OUT" 2>&1
 RC=$?
 
 # Find the SAS log written by this run. Files on different NFS servers can
@@ -344,6 +347,13 @@ for cand in "$RUNDIR/$NAME.log" "$DIR/$NAME.log" "$HOME/$NAME.log" \
     fi
 done
 rm -f "$MARK"
+LOGNOTE=""
+if [ "$NOLOG" = 1 ]; then
+    # The default log is meant to be off; if one appeared anyway, the launcher
+    # ignored the option. Report it (never delete: it may be the program's own).
+    if [ -n "$LOG" ]; then LOGNOTE="default log still written ($LOG): launcher ignored ${SAS_OPTS[*]}"
+    else LOGNOTE="default SAS log off"; fi
+fi
 
 ERRS=""; NWARN=0
 if [ -n "$LOG" ]; then
@@ -356,19 +366,22 @@ if [ "$RC" -ge 2 ] || [ -n "$ERRS" ]; then
     DETAIL="exit $RC; $(printf '%s' "${ERRS:-see run output}" | head -3)"
 elif [ "$RC" -eq 1 ] || [ "${NWARN:-0}" -gt 0 ]; then
     STATUS=WARNING; SUBJ="Completed with Warnings"; DETAIL="exit $RC; $NWARN WARNING line(s)"
+elif [ -z "$LOG" ] && [ "$NOLOG" = 1 ]; then
+    STATUS=SUCCESS; SUBJ="Execution Completed Successfully"; DETAIL="exit 0"
 elif [ -z "$LOG" ]; then
     STATUS=SUBMITTED; SUBJ="Finished (SAS log not found)"; DETAIL="exit 0; SAS log not found"
 else
     STATUS=SUCCESS; SUBJ="Execution Completed Successfully"; DETAIL="exit 0"
 fi
-record "$STATUS" "$RC" "$DETAIL${LOG:+; log $LOG}; ran in $RUNDIR"
+record "$STATUS" "$RC" "$DETAIL${LOG:+; log $LOG}${LOGNOTE:+; $LOGNOTE}; ran in $RUNDIR"
 
 BODY="Program:  $SAS_FILE
 Started:  $STAMP IST on $(hostname -s) (Brainiac cron)
 Duration: $(( $(date +%s) - START ))s
 Exit:     $RC
 Ran in:   $RUNDIR
-SAS log:  ${LOG:-not found}"
+SAS log:  ${LOGNOTE:-${LOG:-not found}}
+Status is from the SAS exit code (0 = OK, 1 = warnings, 2+ = errors)${LOG:+ and the log}."
 [ -n "$ERRS" ] && BODY="$BODY
 
 First ERROR lines:
@@ -393,7 +406,8 @@ def helper_script() -> str:
     return (_HELPER_TEMPLATE
             .replace("__TZ__", shlex.quote(CRON_TZ))
             .replace("__LAUNCHER__", shlex.quote(BRAINIAC_SAS_LAUNCHER))
-            .replace("__APPSERVER__", shlex.quote(BRAINIAC_APP_SERVER)))
+            .replace("__APPSERVER__", shlex.quote(BRAINIAC_APP_SERVER))
+            .replace("__SASOPTS__", " ".join(shlex.quote(w) for w in shlex.split(BRAINIAC_SAS_OPTIONS))))
 
 
 # ============================================================================
