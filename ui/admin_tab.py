@@ -123,6 +123,10 @@ def _render_custom_jobs():
                    f"Your time: **{added['entered']}**  \n"
                    f"Cron entry: **{added['brainiac']}**  \n"
                    f"IST: **{added['ist']}**")
+        if added.get("started_now"):
+            st.info("The entry was written within seconds of its start time, so the app "
+                    "started the job directly (cron cannot pick up a minute that has begun). "
+                    "It runs only once.")
         st.code(added["line"], language="text")
 
     files = _my_schedule_files(me)

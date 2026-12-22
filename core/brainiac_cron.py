@@ -295,6 +295,12 @@ ist() { TZ=__TZ__ date "$@"; }
 # Past its end date: do nothing (the app removes the entry at the next sync)
 if [ "$END_DATE" != "-" ] && [[ "$(ist +%F)" > "$END_DATE" ]]; then exit 0; fi
 
+# One-time jobs (ids C...) may be started by cron AND by the app (when the entry
+# was written too close to its minute); mkdir is atomic, so only one run goes ahead.
+case "$SCHED_ID" in C*)
+    mkdir -p "$BASE/claims"; mkdir "$BASE/claims/$SCHED_ID" 2>/dev/null || exit 0 ;;
+esac
+
 STAMP=$(ist +%Y-%m-%dT%H:%M:%S); START=$(date +%s)
 NAME=$(basename "$SAS_FILE" .sas); DIR=$(dirname "$SAS_FILE")
 OUT="$RUNS/${SCHED_ID}_$(ist +%Y%m%d_%H%M%S).out"; MARK="$OUT.start"
@@ -375,6 +381,7 @@ notify "$SUBJ" "$BODY"
 
 # Housekeeping
 find "$RUNS" -type f -mtime +30 -delete 2>/dev/null
+find "$BASE/claims" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rmdir {} + 2>/dev/null
 if [ "$(wc -l < "$HIST")" -gt 5000 ]; then
     tail -n 2000 "$HIST" > "$HIST.tmp" && mv -f "$HIST.tmp" "$HIST"
 fi
@@ -701,9 +708,11 @@ def add_custom_job(username: str, password: str, path: str, run_date: str,
             stage = "reading Brainiac's time zone"
             server_tz = _system_tz(ssh)
             t = convert_time(run_date, time_str, tz_name, server_tz)
-            if t["local"] <= datetime.now(timezone.utc) + timedelta(minutes=2):
-                raise ValueError(f"{run_date} {time_str} {tz_name} is in the past or less than "
-                                 f"2 minutes away (now {datetime.now(t['local'].tzinfo):%Y-%m-%d %H:%M})")
+            # Any minute that has not started yet is accepted (10:28 at 10:27:55)
+            if t["local"] <= datetime.now(timezone.utc):
+                raise ValueError(f"{run_date} {time_str} {tz_name} has already started "
+                                 f"(now {datetime.now(t['local'].tzinfo):%Y-%m-%d %H:%M:%S}); "
+                                 f"pick a later minute")
             stage = "installing the helper script"
             _install_helper(ssh)
             stage = "checking the program file"
@@ -726,6 +735,16 @@ def add_custom_job(username: str, password: str, path: str, run_date: str,
                                 "jobs added from the Admin tab; edits here may be overwritten",
                                 block_tz=server_tz)
             _write_crontab(ssh, current, new)
+            # Cron checks its tables at second :00. If the entry landed within a few
+            # seconds of (or after) its minute, cron may skip it -- start it now; the
+            # claim in run_job.sh stops a second run if cron starts it as well.
+            stage = "checking Brainiac's clock"
+            _, epoch = ssh.run("date +%s")
+            started_now = int(epoch.strip().splitlines()[-1]) >= int(t["local"].timestamp()) - 5
+            if started_now:
+                stage = "starting the job"
+                ssh.run(f'nohup setsid /bin/bash -l "{HELPER}" {job_id} {shlex.quote(path)} '
+                        f'{t["ist"]:%Y-%m-%d} </dev/null >/dev/null 2>&1 &', check=True)
     except (ValueError, BrainiacError) as e:
         if isinstance(e, ValueError):
             raise
@@ -738,7 +757,7 @@ def add_custom_job(username: str, password: str, path: str, run_date: str,
     return {"id": job_id, "line": line, "path": path,
             "entered": f"{t['local']:%Y-%m-%d %H:%M} {tz_name}",
             "brainiac": f"{srv:%Y-%m-%d %H:%M} {server_tz} (Brainiac clock)",
-            "ist": f"{t['ist']:%Y-%m-%d %H:%M} IST"}
+            "ist": f"{t['ist']:%Y-%m-%d %H:%M} IST", "started_now": started_now}
 
 
 def custom_jobs_status(username: str, password: str, remove_ids=()) -> dict:
