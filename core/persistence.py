@@ -69,11 +69,15 @@ def save_schedule(owner_id: int, sched: dict) -> int:
     now = datetime.now().isoformat()
 
     conn.execute("""
-        INSERT INTO schedules (owner_id, study, path, file, time, freq, days, end_date, priority, active, created_at, updated_at, tz)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO schedules (owner_id, study, path, file, time, freq, days, end_date, priority, active, created_at, updated_at, tz,
+                               month_day, week_parity, run_after)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(owner_id, path, file, time) DO UPDATE SET
             study = excluded.study,
             tz = excluded.tz,
+            month_day = excluded.month_day,
+            week_parity = excluded.week_parity,
+            run_after = excluded.run_after,
             freq = excluded.freq,
             days = excluded.days,
             end_date = excluded.end_date,
@@ -93,6 +97,9 @@ def save_schedule(owner_id: int, sched: dict) -> int:
         1 if sched.get("active", True) else 0,
         now, now,
         sched.get("tz", "") or "",
+        sched.get("month_day", "") or "",
+        sched.get("week_parity", "") or "",
+        sched.get("run_after", "") or "",
     ))
     conn.commit()
     request_backup()
@@ -114,7 +121,8 @@ def save_schedules(owner_id: int, schedules: list):
 def update_schedule(schedule_id: int, updates: dict):
     """Update specific fields of a schedule by ID."""
     conn = get_connection()
-    allowed = {"study", "path", "file", "time", "freq", "days", "end_date", "priority", "active", "tz"}
+    allowed = {"study", "path", "file", "time", "freq", "days", "end_date", "priority", "active", "tz",
+               "month_day", "week_parity", "run_after"}
     fields = []
     values = []
     for k, v in updates.items():
@@ -209,5 +217,8 @@ def _row_to_schedule(row) -> dict:
         "endDate": row["end_date"],
         "priority": row["priority"],
         "tz": row["tz"] or "",
+        "month_day": row["month_day"] or "",
+        "week_parity": row["week_parity"] or "",
+        "run_after": row["run_after"] or "",
         "active": bool(row["active"]),
     }

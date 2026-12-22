@@ -119,6 +119,10 @@ def _scheduler_loop():
                 if EXECUTION_MODE == "brainiac":
                     continue
 
+                # Every-other-week, monthly and chained jobs only exist on Brainiac
+                if sched.get("freq") in ("Biweekly", "Monthly", "After"):
+                    continue
+
                 # Check if should run today
                 if not should_run_today(sched):
                     continue

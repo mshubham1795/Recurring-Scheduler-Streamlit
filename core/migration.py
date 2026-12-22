@@ -27,6 +27,8 @@ def run_migration():
     # does not add them to an existing database)
     _add_column(conn, "schedules", "tz", "TEXT DEFAULT ''")
     _add_column(conn, "user_settings", "time_zone", "TEXT DEFAULT ''")
+    for col in ("month_day", "week_parity", "run_after"):
+        _add_column(conn, "schedules", col, "TEXT DEFAULT ''")
 
     # One-time repair of Weekly schedules wrongly renamed to Daily
     _restore_weekly_frequencies(conn)

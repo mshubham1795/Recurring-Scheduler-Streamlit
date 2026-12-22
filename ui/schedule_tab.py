@@ -14,7 +14,19 @@ from core.paths import to_linux, extract_study_from_path
 from ui.components import priority_pill, warning_icon
 from ui.brainiac_auth import (current_tz, tz_short, sync_after_change, show_sync_note,
                               run_now_brainiac)
-from core.brainiac_cron import brainiac_only
+from core.brainiac_cron import (brainiac_only, describe_when, parse_month_days, week_parity_for,
+                                 program_key)
+
+_FREQ_LABELS = {"Daily": "Daily (Mon-Fri)", "Weekly": "Weekly (chosen days)",
+                "Biweekly": "Every other week", "Monthly": "Monthly (day of month)",
+                "After": "After another program succeeds", "Run Now": "Run Now"}
+
+
+def _freq_options():
+    base = ["Daily", "Weekly"]
+    if brainiac_only():
+        base += ["Biweekly", "Monthly", "After"]
+    return base + ["Run Now"]
 
 
 def render():
@@ -94,7 +106,7 @@ def _render_upload_area():
 def _render_job_table():
     """Render the job table after upload."""
     jobs = st.session_state.jobs
-    valid_jobs = [j for j in jobs if not j.get("timeWarn") and not j.get("spaceWarn") and not j.get("expiredWarn")]
+    valid_jobs = [j for j in jobs if not _blocked(j)]
 
     # Header with actions
     col1, col2, col3, col4, col5 = st.columns([3, 1, 1, 1, 1])
@@ -118,20 +130,18 @@ def _render_job_table():
             st.rerun()
 
     # Select all checkbox
-    all_selected = all(st.session_state.get(f"sel_{i}", jobs[i].get("selected", False))
-                       for i, j in enumerate(valid_jobs)
-                       if not j.get("timeWarn") and not j.get("spaceWarn") and not j.get("expiredWarn")
-                       ) if valid_jobs else False
+    all_selected = all(st.session_state.get(f"sel_{i}", j.get("selected", False))
+                       for i, j in enumerate(jobs) if not _blocked(j)) if valid_jobs else False
     select_all = st.checkbox("Select all valid", value=all_selected, key="select_all_cb")
     if select_all != all_selected:
         for idx, j in enumerate(jobs):
-            if not j.get("timeWarn") and not j.get("spaceWarn") and not j.get("expiredWarn"):
+            if not _blocked(j):
                 st.session_state[f"sel_{idx}"] = select_all
         st.rerun()
 
     # Render table rows
     for i, job in enumerate(jobs):
-        blocked = job.get("timeWarn") or job.get("spaceWarn") or job.get("expiredWarn")
+        blocked = _blocked(job)
 
         cols = st.columns([0.5, 1.5, 3, 1, 1.5, 1, 1, 1.5])
 
@@ -157,13 +167,10 @@ def _render_job_table():
             warn_html = ""
             if job.get("timeWarn"):
                 warn_html = " ⚠️"
-            st.write(f"{job['time']}{warn_html}")
+            st.write(f"{job['time'] or '--'}{warn_html}")
 
         with cols[4]:
-            days_str = f"{job['freq']}"
-            if job.get('days'):
-                days_str += f" ({job['days']})"
-            st.write(days_str)
+            st.write(describe_when(job))
 
         with cols[5]:
             st.write(job.get('endDate') or 'No end')
@@ -180,6 +187,8 @@ def _render_job_table():
                     reasons.append("Spaces")
                 if job.get("expiredWarn"):
                     reasons.append("Expired")
+                if job.get("ruleWarn"):
+                    reasons.append(job["ruleWarn"])
                 st.markdown(f'<span style="color:#CF1322; font-size:11px;">{", ".join(reasons)}</span>',
                           unsafe_allow_html=True)
             else:
@@ -384,23 +393,46 @@ def _render_add_task():
             st.session_state["at_study"] = _auto_study
     st.session_state["_prev_at_path"] = _cur_path
 
+    # Frequency sits outside the form so the fields below match it
+    if st.session_state.get("at_freq") not in _freq_options():
+        st.session_state["at_freq"] = "Daily"
+    freq = st.selectbox("Frequency", _freq_options(), key="at_freq",
+                        format_func=lambda f: _FREQ_LABELS.get(f, f))
+    month_day = start_week = run_after = None
+    days = ""
+
     with st.form("add_task_form", clear_on_submit=False):
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3 = st.columns(3)
         with col1:
             study = st.text_input("Study", placeholder="XXXX", key="at_study")
         with col2:
             file_path = st.text_input("File Path", placeholder="/lillyce/qa/...", key="at_path")
         with col3:
             file_name = st.text_input("File Name", placeholder="check.sas", key="at_file")
-        with col4:
-            freq = st.selectbox("Frequency", ["Daily", "Weekly", "Run Now"], key="at_freq")
 
         col5, col6, col7, col8 = st.columns(4)
         with col5:
-            time_val = st.text_input(f"Time (HH:MM, {tz_short(current_tz())})",
-                                     placeholder="10:00 (ignored for Run Now)", key="at_time")
+            if freq == "After":
+                time_val = ""
+                run_after = st.selectbox("Runs after (must succeed first)", _my_programs(),
+                                         key="at_after",
+                                         help="Starts right after this program finishes without "
+                                              "errors, on that program's schedule.")
+            else:
+                time_val = st.text_input(f"Time (HH:MM, {tz_short(current_tz())})",
+                                         placeholder="10:00 (ignored for Run Now)", key="at_time")
         with col6:
-            days = st.text_input("Days", placeholder="Mon, Wed, Thu (Weekly only)", key="at_days")
+            if freq in ("Weekly", "Biweekly"):
+                days = st.text_input("Days", placeholder="Mon, Wed, Thu"
+                                     + (" (blank = Mon-Fri)" if freq == "Biweekly" else ""),
+                                     key="at_days")
+            elif freq == "Monthly":
+                month_day = st.text_input("Day(s) of month", placeholder="5  or  1, 15",
+                                          key="at_mday",
+                                          help="Months without that day (e.g. 31) are skipped.")
+            else:
+                st.text_input("Days", value="", placeholder="Mon-Fri" if freq == "Daily" else "--",
+                              disabled=True, key=f"at_days_off_{freq}")
         with col7:
             end_date = st.date_input("End Date (optional)", value=None, key="at_end")
         with col8:
@@ -408,6 +440,11 @@ def _render_add_task():
             if "at_priority" not in st.session_state:
                 st.session_state["at_priority"] = "Medium"
             priority = st.selectbox("Priority", ["High", "Medium", "Low"], key="at_priority")
+
+        if freq == "Biweekly":
+            start_week = st.date_input("First week it runs (any day in that week)",
+                                       value="today", key="at_week",
+                                       help="It then runs every other week after that one.")
 
         btn_col1, btn_col2 = st.columns([1, 5])
         with btn_col1:
@@ -450,23 +487,38 @@ def _render_add_task():
             else:
                 st.error(f"Submission failed: {result.get('error', 'Unknown error')}")
         else:
-            # Scheduled (Daily/Weekly): validate time and save to database
-            if not time_val or not time_val.strip():
+            # Scheduled: validate and save to database
+            extra, err = {"month_day": "", "week_parity": "", "run_after": ""}, ""
+            try:
+                if freq == "Monthly":
+                    extra["month_day"] = parse_month_days(month_day)
+                elif freq == "Biweekly":
+                    extra["week_parity"] = week_parity_for(start_week)
+                elif freq == "After":
+                    if not run_after:
+                        raise ValueError("Add the program it runs after first, then pick it here.")
+                    extra["run_after"] = run_after
+            except ValueError as e:
+                err = str(e)
+            if err:
+                st.error(err)
+            elif freq != "After" and (not time_val or not time_val.strip()):
                 st.error("Time is required (HH:MM format) for scheduled tasks.")
-            elif not re.match(r'^\d{1,2}:\d{2}$', time_val.strip()):
+            elif freq != "After" and not re.match(r'^\d{1,2}:\d{2}$', time_val.strip()):
                 st.error("Time must be HH:MM format (24-hour).")
             else:
                 new_sched = {
                     "study": study.strip(),
                     "path": to_linux(file_path.strip()),
                     "file": file_name.strip(),
-                    "time": time_val.strip(),
+                    "time": (time_val or "").strip(),
                     "freq": freq,
-                    "days": days.strip() if freq == "Weekly" else "",
+                    "days": days.strip() if freq in ("Weekly", "Biweekly") else "",
                     "endDate": str(end_date) if end_date else "",
                     "priority": priority,
                     "tz": current_tz(),
                     "active": True,
+                    **extra,
                 }
                 # Save to database (upsert by owner_id + path + file + time)
                 owner_id = st.session_state.get("user_id")
@@ -477,8 +529,9 @@ def _render_add_task():
                 sync_after_change()
                 # Flag to clear form on next rerun (before widgets render)
                 st.session_state["_clear_add_form"] = True
-                st.session_state["_add_task_success"] = (f"✅ Task added: {study}/{file_name} at "
-                                                         f"{time_val} {tz_short(current_tz())} ({freq})")
+                when = (describe_when(new_sched) if freq == "After" else
+                        f"at {time_val} {tz_short(current_tz())}, {describe_when(new_sched)}")
+                st.session_state["_add_task_success"] = f"✅ Task added: {study}/{file_name} {when}"
                 st.rerun()
 
 
@@ -492,7 +545,7 @@ def _save_selected():
     jobs = st.session_state.jobs
     selected = [j for i, j in enumerate(jobs)
                 if st.session_state.get(f"sel_{i}", j.get("selected", False))
-                and not j.get("timeWarn") and not j.get("spaceWarn") and not j.get("expiredWarn")]
+                and not _blocked(j)]
     if not selected:
         st.toast("Select jobs first")
         return
@@ -502,7 +555,7 @@ def _save_selected():
 def _save_all():
     """Save all valid jobs as recurring schedules."""
     jobs = st.session_state.jobs
-    valid = [j for j in jobs if not j.get("timeWarn") and not j.get("spaceWarn") and not j.get("expiredWarn")]
+    valid = [j for j in jobs if not _blocked(j)]
     if not valid:
         st.toast("No valid jobs")
         return
@@ -523,6 +576,9 @@ def _save_recurring(job_list):
         "endDate": j.get("endDate", ""),
         "priority": j.get("priority", "Medium"),
         "tz": current_tz(),
+        "month_day": j.get("month_day", ""),
+        "week_parity": j.get("week_parity", ""),
+        "run_after": j.get("run_after", ""),
         "active": True,
     } for j in job_list]
 
@@ -532,3 +588,20 @@ def _save_recurring(job_list):
                f"(times in {tz_short(current_tz())}). They will be {where} at the defined time/day.")
     sync_after_change()
     show_sync_note()
+
+
+def _blocked(job) -> bool:
+    return bool(job.get("timeWarn") or job.get("spaceWarn") or job.get("expiredWarn")
+                or job.get("ruleWarn"))
+
+
+def _my_programs() -> list:
+    """Full paths of the user's active schedules (choices for 'Runs after')."""
+    from core.persistence import load_active_schedules
+    owner_id = st.session_state.get("user_id")
+    progs = []
+    for s in load_active_schedules(owner_id) if owner_id else []:
+        p = program_key(s)
+        if p not in progs:
+            progs.append(p)
+    return progs

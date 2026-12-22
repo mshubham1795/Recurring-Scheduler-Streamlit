@@ -43,6 +43,21 @@ crontab block contains one `CRON_TZ=<zone>` group per zone, so cron applies
 the zone, its daylight-saving changes and the days of the week itself.
 Schedules saved before this existed are treated as IST.
 
+## Frequencies (Brainiac execution)
+
+| Frequency | Extra field | Crontab |
+|---|---|---|
+| Daily | -- | `M H * * 1-5` |
+| Weekly | Days_of_Week | `M H * * <days>` |
+| Biweekly | Days_of_Week (blank = Mon-Fri), Start_Week | `M H * * <days>`; run_job.sh runs only in ISO weeks (`date +%V`) of the chosen parity |
+| Monthly | Day_of_Month (e.g. `5` or `1,15`) | `M H <day> * *` (day-of-week left `*`, since cron ORs the two fields) |
+| After | Run_After = full path of another schedule's program | joined to that program's line with `&&`; runs only if it succeeded |
+
+run_job.sh exits 0 on success/warnings, 1 on failure and 3 when it skipped
+(end date passed, off-week), so a chain stops at the first failed or skipped
+program. Chains can be several programs long; links to a program that is not
+an active schedule, or loops, are reported and not scheduled.
+
 ## Brainiac Cron (optional, per user)
 
 By default the app submits recurring jobs through CLUWE. Users allowed by

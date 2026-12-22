@@ -38,7 +38,7 @@ DEBOUNCE_SEC = 10          # coalesce bursts of changes (e.g. Save All)
 RETRY_SEC = 60             # wait before retrying a failed backup/restore
 
 SCHEDULE_FIELDS = ("study", "path", "file", "time", "freq", "days",
-                   "end_date", "priority", "active", "tz")
+                   "end_date", "priority", "active", "tz", "month_day", "week_parity", "run_after")
 
 _trigger = threading.Event()
 _start_lock = threading.Lock()
@@ -279,21 +279,22 @@ def restore_schedules(rows: list) -> tuple:
     added = skipped = 0
     for r in rows:
         username = str(r.get("username", "")).strip()
-        if not username or not r.get("path") or not r.get("file") or not r.get("time"):
+        if (not username or not r.get("path") or not r.get("file")
+                or (not r.get("time") and r.get("freq") != "After")):
             skipped += 1
             continue
         owner_id = _ensure_user(conn, username)
         cur = conn.execute("""
             INSERT OR IGNORE INTO schedules
             (owner_id, study, path, file, time, freq, days, end_date, priority, active,
-             created_at, updated_at, tz)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_at, updated_at, tz, month_day, week_parity, run_after)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             owner_id,
             r.get("study", "") or "",
             r["path"],
             r["file"],
-            r["time"],
+            r.get("time") or "",
             r.get("freq") or "Daily",
             r.get("days", "") or "",
             r.get("end_date", "") or "",
@@ -302,6 +303,9 @@ def restore_schedules(rows: list) -> tuple:
             r.get("created_at") or now,
             now,
             r.get("tz", "") or "",
+            r.get("month_day", "") or "",
+            r.get("week_parity", "") or "",
+            r.get("run_after", "") or "",
         ))
         if cur.rowcount:
             added += 1

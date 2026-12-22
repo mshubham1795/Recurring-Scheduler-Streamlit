@@ -21,7 +21,7 @@
       "checksum": "10c1d677530bad5913761a1d6943988e"
     },
     "DEPLOY.md": {
-      "checksum": "158c46f703f8afa857168bdc421ede7c"
+      "checksum": "0a27982bbb892388aed0cf7b11eaa2ca"
     },
     "requirements.txt": {
       "checksum": "11f7e5addc853040fd2548bfba4ff98c"
@@ -57,16 +57,16 @@
       "checksum": "db2bd594c931ca319e178de2459c528a"
     },
     "core/migration.py": {
-      "checksum": "edf93716559d9adc8983fb9ec964729f"
+      "checksum": "2c57f8133293123ff7841db79532497c"
     },
     "core/paths.py": {
       "checksum": "f672a0bdeae40f9753d242e176d06640"
     },
     "core/persistence.py": {
-      "checksum": "dcbcb7dc345f727a147f6254f6f080c0"
+      "checksum": "9de57fc3099144fce443c1e289e8b725"
     },
     "core/scheduler.py": {
-      "checksum": "dc349b202c5a1fe42707a6afd31fb787"
+      "checksum": "878abb602b5091b8b8b8a9383ceb6a09"
     },
     "core/session_persist.py": {
       "checksum": "291c5a0ae041924e426629974df91df0"
@@ -87,16 +87,16 @@
       "checksum": "71d30d777380ffeafa4d0127df449d94"
     },
     "ui/inactive_tab.py": {
-      "checksum": "e2ed993aa17d77770b540e115ed6c8df"
+      "checksum": "b7ff7a7f04715b70d040074bef74a6ae"
     },
     "ui/login.py": {
       "checksum": "8a70c1acfbe767e16e4e78de88511d93"
     },
     "ui/recurring_tab.py": {
-      "checksum": "380690af309572ce1f169f3dc435b042"
+      "checksum": "bb001bfca4a1d6de61998e36ceb5349c"
     },
     "ui/schedule_tab.py": {
-      "checksum": "e599069bad7ae68793318bb65f90af8c"
+      "checksum": "2b473c843d98a737c10751fedd7d98ba"
     },
     "ui/styles.py": {
       "checksum": "97d31a1dbf080de4f4174b8bb7703daf"
@@ -105,7 +105,7 @@
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
     },
     "utils/excel_parser.py": {
-      "checksum": "1591be738ce027716d8e66a0e9a621ae"
+      "checksum": "3ed9a8dd1689a4ab380b9905dfe2db40"
     },
     "utils/time_utils.py": {
       "checksum": "018906e54d26e39a05b63bf437d7c66e"
@@ -117,10 +117,10 @@
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
     },
     "data/schema.sql": {
-      "checksum": "e24226ac032cf56310c5f9dcc30e28d7"
+      "checksum": "99d6cbeb63db6c183be9f7fe0af98f7a"
     },
     "core/backup.py": {
-      "checksum": "1791ede3ee88f19c66d02e28cae70185"
+      "checksum": "2745b1f27643b74f15b00105ef314ebc"
     },
     "ui/admin_tab.py": {
       "checksum": "75e20232ef6247905e97c0496c4a001f"
@@ -129,7 +129,7 @@
       "checksum": "ab0022892e4c7f209b38fda58dc92711"
     },
     "core/brainiac_cron.py": {
-      "checksum": "43de0c978e351c798a80575a7f8e6580"
+      "checksum": "cb1b781b9afa46118060e0f5105156d4"
     },
     "ui/brainiac_panel.py": {
       "checksum": "03f4c99b761714cf8fc03ebdd55d486b"

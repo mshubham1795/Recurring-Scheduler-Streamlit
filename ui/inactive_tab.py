@@ -3,7 +3,7 @@ Inactive Schedules tab -- deactivated schedules with Reactivate/Delete actions.
 """
 import streamlit as st
 from core.persistence import load_inactive_schedules, reactivate_schedule, delete_schedule
-from core.brainiac_cron import schedule_tz
+from core.brainiac_cron import schedule_tz, describe_when
 from ui.brainiac_auth import tz_short, sync_after_change, show_sync_note
 
 
@@ -47,7 +47,8 @@ def render():
         with cols[3]:
             st.write(sched.get('freq', ''))
         with cols[4]:
-            st.write(sched.get('days', '') or '--')
+            st.write(describe_when(sched) if sched.get("freq") in ("Biweekly", "Monthly", "After")
+                     else (sched.get('days', '') or '--'))
         with cols[5]:
             st.write(sched.get('endDate', '') or '--')
         with cols[6]:

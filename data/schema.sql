@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS schedules (
     end_date    TEXT DEFAULT '',
     priority    TEXT DEFAULT 'Medium',
     tz          TEXT DEFAULT '',          -- zone the time was entered in ('' = CRON_TZ)
+    month_day   TEXT DEFAULT '',          -- Monthly: day(s) of month, e.g. '5' or '1,15'
+    week_parity TEXT DEFAULT '',          -- Biweekly: '0'/'1' = which alternate weeks
+    run_after   TEXT DEFAULT '',          -- After: program this one runs after
     active      INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
