@@ -38,7 +38,7 @@ DEBOUNCE_SEC = 10          # coalesce bursts of changes (e.g. Save All)
 RETRY_SEC = 60             # wait before retrying a failed backup/restore
 
 SCHEDULE_FIELDS = ("study", "path", "file", "time", "freq", "days",
-                   "end_date", "priority", "active")
+                   "end_date", "priority", "active", "tz")
 
 _trigger = threading.Event()
 _start_lock = threading.Lock()
@@ -203,9 +203,10 @@ def backup_now() -> int:
     rows = export_schedules()
 
     stamp = _now_str()
-    from core.brainiac_cron import brainiac_usernames
+    from core.brainiac_cron import brainiac_usernames, user_time_zones
     payload = json.dumps({"version": 1, "created_at": stamp, "schedules": rows,
-                          "brainiac_users": brainiac_usernames()},
+                          "brainiac_users": brainiac_usernames(),
+                          "user_time_zones": user_time_zones()},
                          indent=1).encode("utf-8")
 
     guid = _get_content_guid(create=True)
@@ -254,8 +255,9 @@ def fetch_latest_backup():
         member = tar.extractfile(BACKUP_FILE)
         data = json.loads(member.read().decode("utf-8"))
     _status["remote_backup_at"] = data.get("created_at", "")
-    from core.brainiac_cron import restore_brainiac_users
+    from core.brainiac_cron import restore_brainiac_users, restore_user_time_zones
     restore_brainiac_users(data.get("brainiac_users", []))
+    restore_user_time_zones(data.get("user_time_zones", {}))
     return data.get("schedules", [])
 
 
@@ -284,8 +286,8 @@ def restore_schedules(rows: list) -> tuple:
         cur = conn.execute("""
             INSERT OR IGNORE INTO schedules
             (owner_id, study, path, file, time, freq, days, end_date, priority, active,
-             created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_at, updated_at, tz)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             owner_id,
             r.get("study", "") or "",
@@ -299,6 +301,7 @@ def restore_schedules(rows: list) -> tuple:
             1 if r.get("active", 1) in (1, True, "1", "Yes", "yes", "TRUE", "True") else 0,
             r.get("created_at") or now,
             now,
+            r.get("tz", "") or "",
         ))
         if cur.rowcount:
             added += 1

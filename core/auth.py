@@ -212,6 +212,40 @@ def login_cluwe(username, password):
         return False, f"Could not connect to CLUWE: {e}"
 
 
+def login_brainiac(username, password):
+    """Brainiac mode: verify the Lilly ID/password with an SSH login to
+    Brainiac (where the jobs run). Nothing is stored; CLUWE is not contacted.
+
+    Returns:
+        tuple (success: bool, message: str)
+    """
+    from core.brainiac import BrainiacSSH, describe_error
+    state = get_user_auth_state()
+    log.info(f"[AUTH] Logging in as {username} (Brainiac)")
+    try:
+        with BrainiacSSH(username, password):
+            pass
+    except Exception as e:
+        msg = describe_error(e)
+        log.warning(f"[AUTH] Brainiac login failed for {username}: {msg}")
+        if "login rejected" in msg.lower() or "login failed" in msg.lower():
+            return False, "Invalid Lilly ID or password."
+        return False, f"Could not connect to Brainiac: {msg}"
+    state.cluwe_session = None
+    state.session_user = username
+    state.session_time = datetime.now()
+    state.user_id = get_or_create_user(username)
+    return True, "Connected to Brainiac"
+
+
+def login(username, password):
+    """Log in the way the configured execution mode needs."""
+    from config.constants import EXECUTION_MODE
+    if EXECUTION_MODE == "brainiac":
+        return login_brainiac(username, password)
+    return login_cluwe(username, password)
+
+
 def login_cookies(jsessionid, xsrf_token):
     """Authenticate using browser-extracted JSESSIONID + XSRF-TOKEN.
 

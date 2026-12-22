@@ -31,6 +31,17 @@ recurring schedules to resume.
 | `SCHEDULER_BRAINIAC_HOST` | Optional | Brainiac cron host. Default: `brainiac-cron-03` |
 | `SCHEDULER_BRAINIAC_APPSERVER` | Optional | `--appServer` passed to the SAS launcher. Default: `SASApp94L` (same as CLUWE's cron entries) |
 | `SCHEDULER_BRAINIAC_SAS_OPTIONS` | Optional | Extra SAS options added after the program on Brainiac runs. Default: `-log /dev/null` (no default SAS log; PROC PRINTTO logs are unaffected). Set to empty to restore the default log |
+| `SCHEDULER_EXECUTION` | Optional | `brainiac` (default): log in with Brainiac SSH and run every user's schedules from their own crontab on Brainiac. `cluwe`: original behaviour (app submits to CLUWE) |
+| `SCHEDULER_CRON_BLOCK` | **Required for a second copy** | Name of the app's block in users' crontabs and of its folder on Brainiac. Default `RecurringScheduler`. A test copy MUST use another name (e.g. `RecurringSchedulerTest`) so it never overwrites the live app's entries |
+
+## Time zones
+
+A time zone picker sits at the top of the app (IST, US Eastern -
+Indianapolis, UTC). It is saved per Lilly ID (and in the backup), so it stays
+the same across logins. Every schedule stores the zone it was entered in; the
+crontab block contains one `CRON_TZ=<zone>` group per zone, so cron applies
+the zone, its daylight-saving changes and the days of the week itself.
+Schedules saved before this existed are treated as IST.
 
 ## Brainiac Cron (optional, per user)
 

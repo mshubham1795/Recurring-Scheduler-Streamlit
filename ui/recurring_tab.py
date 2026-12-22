@@ -5,6 +5,8 @@ import streamlit as st
 from core.persistence import load_active_schedules, update_schedule, deactivate_schedule
 from core.user_session import get_session_pool
 from core.paths import to_linux
+from ui.brainiac_auth import tz_short, sync_after_change, show_sync_note, run_now_brainiac
+from core.brainiac_cron import brainiac_only, schedule_tz
 
 
 def render():
@@ -12,6 +14,7 @@ def render():
     owner_id = st.session_state.get("user_id")
     active = load_active_schedules(owner_id) if owner_id else []
 
+    show_sync_note()
     if not active:
         st.markdown('''
         <div class="empty-state">
@@ -102,7 +105,7 @@ def render():
             fp = (sched.get('path', '') + '/' if sched.get('path') else '') + sched.get('file', '')
             st.write(fp)
         with cols[2]:
-            st.write(sched.get('time', ''))
+            st.write(f"{sched.get('time', '')} {tz_short(schedule_tz(sched))}")
         with cols[3]:
             st.write(sched.get('freq', ''))
         with cols[4]:
@@ -184,6 +187,7 @@ def _render_edit_form(idx, sched):
                     })
                 st.session_state[f"editing_{idx}"] = False
                 st.toast("Schedule updated")
+                sync_after_change()
                 st.rerun()
     with c2:
         if st.button("Cancel", key=f"cancel_edit_{idx}"):
@@ -203,6 +207,11 @@ def _run_now(sched):
     if file_name and not file_name.lower().endswith(".sas"):
         file_name += ".sas"
     linux_path = to_linux(sched.get("path", "")).rstrip("/") + "/" + file_name
+    if brainiac_only():
+        if run_now_brainiac(linux_path, sched_id=sched.get("id"), tz=schedule_tz(sched)):
+            st.toast(f"✅ {sched.get('study', '')}/{sched.get('file', '')} started on Brainiac "
+                     f"— you will get an email with the result")
+        return
     with st.spinner(f"Submitting {sched.get('file', '')} to CLUWE..."):
         result = submit_job(linux_path, schedule_time_local=None, send_email=True)
 
@@ -232,5 +241,6 @@ def _deactivate(sched):
     schedule_id = sched.get("id")
     if schedule_id:
         deactivate_schedule(schedule_id)
+    sync_after_change()
     st.toast("Deactivated and moved to Inactive tab")
     st.rerun()

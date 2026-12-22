@@ -144,7 +144,8 @@ def _write_instructions_sheet(ws):
         ["  File_Path     -- Full directory path to the SAS program"],
         ["                   Accepted formats: Z:\\qa\\... or /lillyce/qa/..."],
         ["  File_Name     -- SAS script filename (must end in .sas)"],
-        ["  Start_Time    -- Execution time in HH:MM 24-hour format (IST)"],
+        ["  Start_Time    -- Execution time in HH:MM 24-hour format, in the time zone"],
+        ["                   selected at the top of the app (e.g. IST or US Eastern)"],
         ["  Frequency     -- Daily or Weekly (see details below)"],
         [""],
         ["OPTIONAL COLUMNS:"],
@@ -164,7 +165,7 @@ def _write_instructions_sheet(ws):
         ["HOW IT WORKS:"],
         ["  1. Fill in the Schedule sheet with your SAS programs (one row per schedule)"],
         ["  2. Upload this file in the app and click Save All"],
-        ["  3. The scheduler automatically submits jobs to CLUWE at the defined time/day"],
+        ["  3. Your jobs are added to your own crontab on Brainiac and run at the defined time/day"],
         ["  4. Jobs run until End_Date (if set), or indefinitely if left blank"],
         ["  5. You can Run Now, Edit, Deactivate, or Reactivate schedules from the app"],
         [""],
@@ -172,8 +173,8 @@ def _write_instructions_sheet(ws):
         ["  - File paths can use Z:\\ drive letter or /lillyce/ Linux format"],
         ["  - Paths and filenames must NOT contain spaces"],
         ["  - Same file at different times = separate schedules"],
-        ["  - CLUWE sends email notifications when jobs complete"],
-        ["  - All times are in IST (Indian Standard Time)"],
+        ["  - You get an email from Brainiac after each run with its result"],
+        ["  - Times are in the time zone selected at the top of the app"],
     ]
     for row in instructions:
         ws.append(row)
@@ -261,9 +262,9 @@ def create_schedule_export(schedules):
 
 # Admin backup workbook: one row per schedule, keyed by owner's Lilly ID
 ADMIN_BACKUP_HEADERS = ['User_ID', 'Study_Name', 'File_Path', 'File_Name', 'Start_Time',
-                        'Frequency', 'Days_of_Week', 'End_Date', 'Priority', 'Active']
+                        'Frequency', 'Days_of_Week', 'End_Date', 'Priority', 'Time_Zone', 'Active']
 _ADMIN_BACKUP_KEYS = ['username', 'study', 'path', 'file', 'time',
-                      'freq', 'days', 'end_date', 'priority', 'active']
+                      'freq', 'days', 'end_date', 'priority', 'tz', 'active']
 
 
 def create_admin_backup_export(rows):
@@ -281,7 +282,7 @@ def create_admin_backup_export(rows):
         values[-1] = "Yes" if r.get("active") else "No"
         ws.append(values)
 
-    widths = [12, 15, 60, 30, 12, 12, 20, 15, 10, 8]
+    widths = [12, 15, 60, 30, 12, 12, 20, 15, 10, 26, 8]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
 

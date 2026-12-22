@@ -18,10 +18,10 @@
   },
   "files": {
     "app.py": {
-      "checksum": "532ed8da5091afe8dce1a4d8f861d443"
+      "checksum": "10c1d677530bad5913761a1d6943988e"
     },
     "DEPLOY.md": {
-      "checksum": "6cd4e25ac98e732223fc62ce8dfc7932"
+      "checksum": "158c46f703f8afa857168bdc421ede7c"
     },
     "requirements.txt": {
       "checksum": "11f7e5addc853040fd2548bfba4ff98c"
@@ -30,13 +30,13 @@
       "checksum": "6da283964a3bd9b973be3091bb5480be"
     },
     "config/constants.py": {
-      "checksum": "4e3bbb19600f038b217b1b84a3820916"
+      "checksum": "b98a1b54ba5c5874175f7dd995f29a3c"
     },
     "config/__init__.py": {
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
     },
     "core/auth.py": {
-      "checksum": "e456877d5adc3b8418c94ecbc152950d"
+      "checksum": "99f510d81b8e191709a8801f91a1dd00"
     },
     "core/crypto.py": {
       "checksum": "65dd21b26183481780eb1d19daaaa761"
@@ -57,16 +57,16 @@
       "checksum": "db2bd594c931ca319e178de2459c528a"
     },
     "core/migration.py": {
-      "checksum": "2a00b4ea98828613fe90b80c039db510"
+      "checksum": "edf93716559d9adc8983fb9ec964729f"
     },
     "core/paths.py": {
       "checksum": "f672a0bdeae40f9753d242e176d06640"
     },
     "core/persistence.py": {
-      "checksum": "844800662e6f73eeabaa3e4ff49c9107"
+      "checksum": "dcbcb7dc345f727a147f6254f6f080c0"
     },
     "core/scheduler.py": {
-      "checksum": "7a6555e9a4b7c92eb7b06b358b8d6b1e"
+      "checksum": "dc349b202c5a1fe42707a6afd31fb787"
     },
     "core/session_persist.py": {
       "checksum": "291c5a0ae041924e426629974df91df0"
@@ -81,22 +81,22 @@
       "checksum": "a3c927ea5c364d8758e3f68dacad7ed4"
     },
     "ui/components.py": {
-      "checksum": "03775eee3442ebfd18970ad500cd1cd8"
+      "checksum": "e99a2a815ead0fff6a194a1792194e75"
     },
     "ui/header.py": {
       "checksum": "71d30d777380ffeafa4d0127df449d94"
     },
     "ui/inactive_tab.py": {
-      "checksum": "22bfe07320a91787e308d240168d7936"
+      "checksum": "e2ed993aa17d77770b540e115ed6c8df"
     },
     "ui/login.py": {
-      "checksum": "b543315e4d9c4c5bae7fd643920c2304"
+      "checksum": "8a70c1acfbe767e16e4e78de88511d93"
     },
     "ui/recurring_tab.py": {
-      "checksum": "dfb6fcec2aa011796f1383899a9df414"
+      "checksum": "380690af309572ce1f169f3dc435b042"
     },
     "ui/schedule_tab.py": {
-      "checksum": "5403ccb05491ea79a63b028a0ef56bcf"
+      "checksum": "e599069bad7ae68793318bb65f90af8c"
     },
     "ui/styles.py": {
       "checksum": "97d31a1dbf080de4f4174b8bb7703daf"
@@ -105,7 +105,7 @@
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
     },
     "utils/excel_parser.py": {
-      "checksum": "76ce6568ffc238a3eb86aa2a7206615e"
+      "checksum": "1591be738ce027716d8e66a0e9a621ae"
     },
     "utils/time_utils.py": {
       "checksum": "018906e54d26e39a05b63bf437d7c66e"
@@ -117,10 +117,10 @@
       "checksum": "d41d8cd98f00b204e9800998ecf8427e"
     },
     "data/schema.sql": {
-      "checksum": "e10f1a37949030a05953d6f94a7adc26"
+      "checksum": "e24226ac032cf56310c5f9dcc30e28d7"
     },
     "core/backup.py": {
-      "checksum": "b2093a4845d4214f0984895b8820d335"
+      "checksum": "1791ede3ee88f19c66d02e28cae70185"
     },
     "ui/admin_tab.py": {
       "checksum": "75e20232ef6247905e97c0496c4a001f"
@@ -129,16 +129,16 @@
       "checksum": "ab0022892e4c7f209b38fda58dc92711"
     },
     "core/brainiac_cron.py": {
-      "checksum": "a56c4a49ec4252b81a464a6025149ec2"
+      "checksum": "43de0c978e351c798a80575a7f8e6580"
     },
     "ui/brainiac_panel.py": {
-      "checksum": "623ff218cfc5b4bfba7199d5a8f09048"
+      "checksum": "03f4c99b761714cf8fc03ebdd55d486b"
     },
     "core/login_vault.py": {
       "checksum": "ea83c495f7ac5335b97709777d6c135a"
     },
     "ui/brainiac_auth.py": {
-      "checksum": "6bf021df9da3d0d14bd97c2a7e51fcfc"
+      "checksum": "ef18451df630538624d212c9cb1bc484"
     }
   },
   "packages": {

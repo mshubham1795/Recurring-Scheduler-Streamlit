@@ -31,6 +31,10 @@ def render():
 
     label = ("🖥️ Schedules run via **Brainiac cron**" if on_brainiac
              else "☁️ Schedules run via **CLUWE** (this app submits them)")
+    if bc.brainiac_only():
+        _render_brainiac_mode(username, user_id, settings, pending, syncing)
+        return
+
     with st.expander(label, expanded=on_brainiac and pending and not syncing):
         if on_brainiac:
             st.markdown(
@@ -77,3 +81,62 @@ def render():
                 st.error(f"Brainiac update failed; nothing was switched. {result['message']}")
             for p in result["problems"]:
                 st.warning(f"Skipped: {p}")
+
+
+def _render_brainiac_mode(username, user_id, settings, pending, syncing):
+    """All jobs run on Brainiac: show crontab status, offer update / refresh results."""
+    if settings["last_sync_at"] and not syncing and not pending:
+        st.caption(f"🖥️ Jobs run from your crontab on Brainiac · last update "
+                   f"{settings['last_sync_at']}: {settings['last_sync_msg']}")
+    with st.expander("🖥️ Brainiac crontab", expanded=pending and not syncing):
+        st.markdown("Your active schedules are entries in **your own crontab on Brainiac**. They "
+                    "run even when this app restarts or you are logged out, and each run emails "
+                    "you its result. Only the app's own block is edited; CLUWE's block and your "
+                    "other entries are never touched.")
+        with st.form("brainiac_mode_form", clear_on_submit=True):
+            password = password_input("bp_mode_pw", f"Password for {username}")
+            c1, c2 = st.columns(2)
+            with c1:
+                do_sync = st.form_submit_button("🔄 Update Brainiac crontab", type="primary")
+            with c2:
+                do_results = st.form_submit_button("📥 Refresh run results")
+        if (do_sync or do_results) and not password:
+            st.error("Enter your password.")
+            return
+        if do_sync:
+            with st.spinner("Updating your crontab on Brainiac..."):
+                result = bc.sync_user(username, password, user_id, mode="brainiac")
+            after_use(password, None if result["ok"] else Exception(result["message"]))
+            if result["ok"]:
+                st.success(result["message"] + (f" Imported {result['imported']} run result(s)."
+                                                if result["imported"] else ""))
+            else:
+                st.error(f"Brainiac update failed: {result['message']}")
+            for p in result["problems"]:
+                st.warning(f"Skipped: {p}")
+        if do_results:
+            from core.brainiac import describe_error
+            try:
+                with st.spinner("Reading run results from Brainiac..."):
+                    n = bc.refresh_results(username, password, user_id)
+                after_use(password)
+                st.success(f"Imported {n} new run result(s).")
+            except Exception as e:
+                after_use(password, e)
+                st.error(f"Could not read results: {describe_error(e)}")
+        _render_history(user_id)
+
+
+def _render_history(user_id):
+    from core.persistence import get_execution_history
+    rows = [r for r in get_execution_history(user_id, limit=20)
+            if (r.get("message") or "").startswith("Brainiac cron:")]
+    if not rows:
+        st.caption("No run results imported yet.")
+        return
+    st.markdown("**Recent runs** (times in IST)")
+    icons = {"SUCCESS": "✅", "WARNING": "⚠️", "SUBMITTED": "🟡"}
+    for r in rows:
+        st.markdown(f"{icons.get(r['status'], '❌')} {r['executed_at'].replace('T', ' ')} · "
+                    f"**{r.get('study') or ''}** {r.get('file_name') or ''} · {r['status']} · "
+                    f"{int(r.get('duration_sec') or 0)}s")

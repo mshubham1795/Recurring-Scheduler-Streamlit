@@ -33,17 +33,22 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from config.constants import (BRAINIAC_SAS_LAUNCHER, BRAINIAC_APP_SERVER, CRON_TZ, BRAINIAC_SAS_OPTIONS,
-                              TZ_OFFSET_HOURS, BRAINIAC_USERS, BRAINIAC_ALL_USERS)
+                              TZ_OFFSET_HOURS, BRAINIAC_USERS, BRAINIAC_ALL_USERS,
+                              EXECUTION_MODE, CRON_BLOCK_TAG)
 from core.database import get_connection
 from core.paths import to_linux
 from core.brainiac import BrainiacSSH, BrainiacError, describe_error
 
 log = logging.getLogger("SASBackend")
 
-BLOCK_TAG = "RecurringScheduler"
-TEST_TAG = "RecurringScheduler-TEST"
-CUSTOM_TAG = "RecurringScheduler-CUSTOM"     # hand-added jobs (Admin tab); not tied to CLUWE
-APP_DIR = "$HOME/.recurring_scheduler"            # expanded by the remote shell
+if not re.fullmatch(r"[A-Za-z0-9_]+", CRON_BLOCK_TAG):
+    raise ValueError("SCHEDULER_CRON_BLOCK may only contain letters, digits and _")
+BLOCK_TAG = CRON_BLOCK_TAG                    # "RecurringScheduler" unless overridden
+TEST_TAG = f"{BLOCK_TAG}-TEST"
+CUSTOM_TAG = f"{BLOCK_TAG}-CUSTOM"            # hand-added jobs (Admin tab)
+# Each app copy (block name) gets its own folder: helper, history, run output
+APP_DIR = ("$HOME/.recurring_scheduler" if BLOCK_TAG == "RecurringScheduler"
+           else f"$HOME/.recurring_scheduler_{BLOCK_TAG}")   # expanded by the remote shell
 HELPER = f"{APP_DIR}/run_job.sh"
 _USER_TZ = timezone(timedelta(hours=TZ_OFFSET_HOURS))
 
@@ -58,9 +63,16 @@ def _now_ist():
     return datetime.now(_USER_TZ)
 
 
+def brainiac_only() -> bool:
+    """True when every user's jobs run on Brainiac (SCHEDULER_EXECUTION=brainiac)."""
+    return EXECUTION_MODE == "brainiac"
+
+
 def can_use_brainiac(username: str) -> bool:
-    """Pilot gate: admins by default, SCHEDULER_BRAINIAC_USERS to widen."""
-    return BRAINIAC_ALL_USERS or (username or "").strip().lower() in BRAINIAC_USERS
+    """Everyone in Brainiac mode; otherwise the pilot gate (admins by default,
+    SCHEDULER_BRAINIAC_USERS to widen)."""
+    return (brainiac_only() or BRAINIAC_ALL_USERS
+            or (username or "").strip().lower() in BRAINIAC_USERS)
 
 
 def _lock_for(user_id):
@@ -77,15 +89,55 @@ def is_syncing(user_id) -> bool:
 # ============================================================================
 
 _DEFAULTS = {"run_via": "cluwe", "synced_entries": "[]", "last_sync_at": "",
-             "last_sync_ok": 0, "last_sync_msg": "", "history_until": ""}
+             "last_sync_ok": 0, "last_sync_msg": "", "history_until": "", "time_zone": ""}
 
 
 def get_settings(user_id) -> dict:
     if not user_id:
-        return dict(_DEFAULTS)
-    row = get_connection().execute(
-        "SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
-    return {**_DEFAULTS, **(dict(row) if row else {})}
+        st = dict(_DEFAULTS)
+    else:
+        row = get_connection().execute(
+            "SELECT * FROM user_settings WHERE user_id = ?", (user_id,)).fetchone()
+        st = {**_DEFAULTS, **(dict(row) if row else {})}
+    if brainiac_only():
+        st["run_via"] = "brainiac"
+    st["time_zone"] = st.get("time_zone") or CRON_TZ
+    return st
+
+
+# ---- time zone chosen at the top of the app (kept per user) ----------------
+
+def get_user_tz(user_id) -> str:
+    return get_settings(user_id)["time_zone"]
+
+
+def set_user_tz(user_id, tz: str):
+    if tz not in TIME_ZONES.values():
+        raise ValueError(f"unsupported time zone {tz}")
+    _save_settings(user_id, time_zone=tz)
+    from core.backup import request_backup
+    request_backup()
+
+
+def user_time_zones() -> dict:
+    """{Lilly ID: zone} for the backup."""
+    rows = get_connection().execute("""
+        SELECT u.username, us.time_zone FROM user_settings us JOIN users u ON u.id = us.user_id
+        WHERE COALESCE(us.time_zone, '') != ''""").fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
+def restore_user_time_zones(zones: dict):
+    conn = get_connection()
+    for name, tz in (zones or {}).items():
+        if tz not in TIME_ZONES.values():
+            continue
+        conn.execute("INSERT OR IGNORE INTO users (username, created_at) VALUES (?, ?)",
+                     (name, datetime.now().isoformat()))
+        uid = conn.execute("SELECT id FROM users WHERE username = ?", (name,)).fetchone()[0]
+        conn.execute("INSERT OR IGNORE INTO user_settings (user_id) VALUES (?)", (uid,))
+        conn.execute("UPDATE user_settings SET time_zone = ? WHERE user_id = ?", (tz, uid))
+    conn.commit()
 
 
 def _save_settings(user_id, **fields):
@@ -154,34 +206,51 @@ def sas_path(sched) -> str:
     return to_linux(sched.get("path") or "").rstrip("/") + "/" + name
 
 
-def _command(sched_id, path, end_date) -> str:
+def _command(sched_id, path, end_date, tz=CRON_TZ) -> str:
     if "\n" in path or "\r" in path:
         raise ValueError("path contains a line break")
     cmd = (f'/bin/bash -l "{HELPER}" {sched_id} {shlex.quote(path)} '
-           f'{shlex.quote(end_date or "-")} # {BLOCK_TAG} id={sched_id}')
+           f'{shlex.quote(end_date or "-")} {shlex.quote(tz)} # {BLOCK_TAG} id={sched_id} tz={tz}')
     return cmd.replace("%", r"\%")          # '%' means newline to cron
 
 
+def schedule_tz(sched) -> str:
+    """Zone a schedule's time is in ('' in old rows = CRON_TZ, i.e. IST)."""
+    return (sched.get("tz") or "").strip() or CRON_TZ
+
+
 def desired_entries(user_id):
-    """Cron lines for the user's active, not-yet-ended schedules.
+    """Cron lines for the user's active, not-yet-ended schedules, grouped by
+    time zone: each group starts with CRON_TZ=<zone>, so cron itself applies
+    the zone (including daylight-saving changes) and the days of the week.
     Returns (entries, problems): entries = [(line, end_date)], problems = [text]."""
-    today = _now_ist().strftime("%Y-%m-%d")
     rows = get_connection().execute(
         "SELECT * FROM schedules WHERE owner_id = ? AND active = 1 ORDER BY time, id",
         (user_id,)).fetchall()
-    entries, problems = [], []
+    groups, problems = {}, []
     for r in rows:
         s = dict(r)
+        tz = schedule_tz(s)
         end = (s.get("end_date") or "").strip()
-        if end and end < today:
-            continue
         try:
+            zone = _zone(tz)
+            if end and end < datetime.now(zone).strftime("%Y-%m-%d"):
+                continue
             hour, minute = _cron_time(s.get("time"))
-            line = f"{minute} {hour} * * {_cron_days(s)} {_command(s['id'], sas_path(s), end)}"
-            entries.append((line, end))
+            line = (f"{minute} {hour} * * {_cron_days(s)} "
+                    f"{_command(s['id'], sas_path(s), end, tz)}")
+            groups.setdefault(tz, []).append((line, end))
         except Exception as e:
             problems.append(f"{s.get('file', '?')} at {s.get('time', '?')}: {e}")
+    entries = []
+    for tz in sorted(groups):
+        entries.append((f"CRON_TZ={tz}", ""))
+        entries += groups[tz]
     return entries, problems
+
+
+def job_count(entries) -> int:
+    return sum(1 for line, _ in entries if not line.startswith("CRON_TZ="))
 
 
 def needs_sync(user_id) -> bool:
@@ -191,15 +260,14 @@ def needs_sync(user_id) -> bool:
     st = get_settings(user_id)
     if st["run_via"] != "brainiac":
         return False
+    want = {line for line, _ in desired_entries(user_id)[0] if not line.startswith("CRON_TZ=")}
+    have = {line: end for line, end in json.loads(st["synced_entries"] or "[]")
+            if not line.startswith("CRON_TZ=")}
     if not st["last_sync_ok"]:
-        return True
-    want = {line for line, _ in desired_entries(user_id)[0]}
-    today = _now_ist().strftime("%Y-%m-%d")
-    have = {}
-    for line, end in json.loads(st["synced_entries"] or "[]"):
-        have[line] = end
+        return bool(want or have)
     if want - set(have):
         return True
+    today = _now_ist().strftime("%Y-%m-%d")
     return any(not (end and end < today) for line, end in have.items() if line not in want)
 
 
@@ -286,14 +354,15 @@ _HELPER_TEMPLATE = r"""#!/bin/bash
 # Installed by the Recurring Scheduler app (overwritten on every sync -- do not edit).
 # Runs one scheduled SAS program the same way CLUWE's cron entries do, checks the
 # SAS log, emails the result and appends a line to history.log.
-# Usage: run_job.sh <schedule_id> <sas_file> <end_date YYYY-MM-DD | ->
-SCHED_ID="$1"; SAS_FILE="$2"; END_DATE="${3:--}"
-BASE="$HOME/.recurring_scheduler"; HIST="$BASE/history.log"; RUNS="$BASE/runs"
+# Usage: run_job.sh <schedule_id> <sas_file> <end_date YYYY-MM-DD | -> [time zone]
+SCHED_ID="$1"; SAS_FILE="$2"; END_DATE="${3:--}"; JOB_TZ="${4:-__TZ__}"
+BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; HIST="$BASE/history.log"; RUNS="$BASE/runs"
 mkdir -p "$RUNS"
 ist() { TZ=__TZ__ date "$@"; }
 
-# Past its end date: do nothing (the app removes the entry at the next sync)
-if [ "$END_DATE" != "-" ] && [[ "$(ist +%F)" > "$END_DATE" ]]; then exit 0; fi
+# Past its end date (in the schedule's own zone): do nothing; the app
+# removes the entry at the next sync
+if [ "$END_DATE" != "-" ] && [[ "$(TZ="$JOB_TZ" date +%F)" > "$END_DATE" ]]; then exit 0; fi
 
 # One-time jobs (ids C...) may be started by cron AND by the app (when the entry
 # was written too close to its minute); mkdir is atomic, so only one run goes ahead.
@@ -533,22 +602,23 @@ def sync_user(username: str, password: str, user_id: int, mode: str = None) -> d
                 current = _read_crontab(ssh)
                 new = build_crontab(current, BLOCK_TAG, [line for line, _ in entries],
                                     _system_tz(ssh),
-                                    "managed by the Recurring Scheduler app; edits here are overwritten")
+                                    "managed by the Recurring Scheduler app; edits here are overwritten",
+                                    block_tz=None)
                 if new != current:
                     _write_crontab(ssh, current, new)
                 imported = _import_history(user_id, _read_history(ssh))
 
             _save_settings(user_id, run_via=target, last_sync_at=now, last_sync_ok=1,
                            synced_entries=json.dumps(entries),
-                           last_sync_msg=f"{len(entries)} job(s) on Brainiac"
+                           last_sync_msg=f"{job_count(entries)} job(s) on Brainiac"
                                          + (f"; {len(problems)} skipped" if problems else ""))
             if mode and mode != st["run_via"]:
                 from core.backup import request_backup
                 request_backup()      # back up the run-via choice
-            msg = (f"{len(entries)} job(s) scheduled in your Brainiac crontab." if target == "brainiac"
+            msg = (f"{job_count(entries)} job(s) scheduled in your Brainiac crontab." if target == "brainiac"
                    else "Brainiac entries removed; schedules run via CLUWE again.")
             log.info(f"[BRAINIAC] Sync OK for {username}: {msg} ({imported} run(s) imported)")
-            return {"ok": True, "message": msg, "entries": len(entries),
+            return {"ok": True, "message": msg, "entries": job_count(entries),
                     "problems": problems, "imported": imported}
         except Exception as e:
             err = describe_error(e)
@@ -806,3 +876,42 @@ def custom_jobs_status(username: str, password: str, remove_ids=()) -> dict:
             current = new
     return {"jobs": jobs, "removed": removed, "server_tz": server_tz,
             "server_now": now.strip(), "crontab": current}
+
+
+# ============================================================================
+# RUN NOW (Brainiac mode)
+# ============================================================================
+
+def run_now(username: str, password: str, path: str, sched_id=None, tz: str = CRON_TZ) -> dict:
+    """Start a program on Brainiac immediately (detached), through run_job.sh,
+    so it gets the same log check, email and history line as cron runs.
+    sched_id: a saved schedule's id (its result is then imported into the
+    app's history), or None for an unsaved one-off run."""
+    path = to_linux((path or "").strip().strip('"'))
+    if not path.startswith("/") or not path.lower().endswith(".sas"):
+        raise ValueError(f"Not a full .sas path: {path}")
+    job_id = str(sched_id) if sched_id else f"R{datetime.now(timezone.utc):%y%m%d%H%M%S}"
+    stage = "connecting to Brainiac"
+    try:
+        with BrainiacSSH(username, password) as ssh:
+            stage = "installing the helper script"
+            _install_helper(ssh)
+            stage = "checking the program file"
+            _, readable = ssh.run(f"timeout 5 test -r {shlex.quote(path)} && echo yes || echo no")
+            if readable.strip() != "yes":
+                raise BrainiacError(f"{path} is missing or not readable on Brainiac")
+            stage = "starting the job"
+            ssh.run(f'nohup setsid /bin/bash -l "{HELPER}" {shlex.quote(job_id)} {shlex.quote(path)} - '
+                    f'{shlex.quote(tz)} </dev/null >/dev/null 2>&1 &', check=True)
+    except BrainiacError as e:
+        raise BrainiacError(f"Failed while {stage}: {describe_error(e)}") from None
+    except Exception as e:
+        raise BrainiacError(f"Failed while {stage}: {describe_error(e)}") from None
+    log.info(f"[BRAINIAC] Run now by {username}: {path} (id {job_id})")
+    return {"id": job_id, "path": path}
+
+
+def refresh_results(username: str, password: str, user_id: int) -> int:
+    """Import new run results from Brainiac into the app's history."""
+    with BrainiacSSH(username, password) as ssh:
+        return _import_history(user_id, _read_history(ssh))

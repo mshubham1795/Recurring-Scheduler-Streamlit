@@ -3,12 +3,15 @@ Inactive Schedules tab -- deactivated schedules with Reactivate/Delete actions.
 """
 import streamlit as st
 from core.persistence import load_inactive_schedules, reactivate_schedule, delete_schedule
+from core.brainiac_cron import schedule_tz
+from ui.brainiac_auth import tz_short, sync_after_change, show_sync_note
 
 
 def render():
     """Render the Inactive tab content."""
     owner_id = st.session_state.get("user_id")
     inactive = load_inactive_schedules(owner_id) if owner_id else []
+    show_sync_note()
 
     if not inactive:
         st.markdown('''
@@ -40,7 +43,7 @@ def render():
             fp = (sched.get('path', '') + '/' if sched.get('path') else '') + sched.get('file', '')
             st.write(fp)
         with cols[2]:
-            st.write(sched.get('time', ''))
+            st.write(f"{sched.get('time', '')} {tz_short(schedule_tz(sched))}")
         with cols[3]:
             st.write(sched.get('freq', ''))
         with cols[4]:
@@ -75,6 +78,7 @@ def _reactivate(sched):
     schedule_id = sched.get("id")
     if schedule_id:
         reactivate_schedule(schedule_id)
+    sync_after_change()
     st.toast("Reactivated")
     st.rerun()
 

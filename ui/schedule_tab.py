@@ -12,18 +12,24 @@ from utils.validators import deduplicate_key
 from core.persistence import load_schedules, save_schedule, save_schedules
 from core.paths import to_linux, extract_study_from_path
 from ui.components import priority_pill, warning_icon
+from ui.brainiac_auth import (current_tz, tz_short, sync_after_change, show_sync_note,
+                              run_now_brainiac)
+from core.brainiac_cron import brainiac_only
 
 
 def render():
     """Render the Schedule tab content."""
     # Info banner
+    target = ("run them from your crontab on <strong>Brainiac</strong>" if brainiac_only()
+              else "submit jobs to <strong>CLUWE Grid</strong>")
     st.markdown(
         '<div class="info-banner">'
         'Upload your Excel schedule. Define time, days, and optional end date. '
-        'The backend will automatically submit jobs to <strong>CLUWE Grid</strong> '
-        'at the defined times.</div>',
+        f'Times are in <strong>{tz_short(current_tz())}</strong> (change it at the top). '
+        f'The backend will automatically {target} at the defined times.</div>',
         unsafe_allow_html=True
     )
+    show_sync_note()
 
     # Check if we have jobs loaded
     if "jobs" not in st.session_state:
@@ -391,7 +397,8 @@ def _render_add_task():
 
         col5, col6, col7, col8 = st.columns(4)
         with col5:
-            time_val = st.text_input("Time (HH:MM)", placeholder="10:00 (ignored for Run Now)", key="at_time")
+            time_val = st.text_input(f"Time (HH:MM, {tz_short(current_tz())})",
+                                     placeholder="10:00 (ignored for Run Now)", key="at_time")
         with col6:
             days = st.text_input("Days", placeholder="Mon, Wed, Thu (Weekly only)", key="at_days")
         with col7:
@@ -420,12 +427,20 @@ def _render_add_task():
         elif not study:
             st.error("Study name is required.")
         elif freq == "Run Now":
-            # Run Now: submit immediately to CLUWE, don't save to database
-            from core.jobs import submit_job
+            # Run Now: start immediately (Brainiac or CLUWE), don't save to database
             fn = file_name.strip()
             if fn and not fn.lower().endswith(".sas"):
                 fn += ".sas"
             linux_path = to_linux(file_path.strip()).rstrip("/") + "/" + fn
+            if brainiac_only():
+                if run_now_brainiac(linux_path):
+                    st.session_state["_clear_add_form"] = True
+                    st.session_state["_add_task_success"] = (
+                        f"✅ Run Now started on Brainiac: {study}/{file_name}. "
+                        f"You will get an email with the result.")
+                    st.rerun()
+                return
+            from core.jobs import submit_job
             with st.spinner("Submitting to CLUWE..."):
                 result = submit_job(linux_path, schedule_time_local=None, send_email=True)
             if result.get("status") == "SUCCESS":
@@ -450,6 +465,7 @@ def _render_add_task():
                     "days": days.strip() if freq == "Weekly" else "",
                     "endDate": str(end_date) if end_date else "",
                     "priority": priority,
+                    "tz": current_tz(),
                     "active": True,
                 }
                 # Save to database (upsert by owner_id + path + file + time)
@@ -458,9 +474,11 @@ def _render_add_task():
                     save_schedule(owner_id, new_sched)
                 else:
                     save_schedule(1, new_sched)
+                sync_after_change()
                 # Flag to clear form on next rerun (before widgets render)
                 st.session_state["_clear_add_form"] = True
-                st.session_state["_add_task_success"] = f"✅ Task added: {study}/{file_name} at {time_val} ({freq})"
+                st.session_state["_add_task_success"] = (f"✅ Task added: {study}/{file_name} at "
+                                                         f"{time_val} {tz_short(current_tz())} ({freq})")
                 st.rerun()
 
 
@@ -504,8 +522,13 @@ def _save_recurring(job_list):
         "days": j.get("days", ""),
         "endDate": j.get("endDate", ""),
         "priority": j.get("priority", "Medium"),
+        "tz": current_tz(),
         "active": True,
     } for j in job_list]
 
     save_schedules(owner_id, new_schedules)
-    st.success(f"✅ {len(new_schedules)} recurring schedule(s) saved. Backend will auto-submit at the defined time/day.")
+    where = "added to your Brainiac crontab" if brainiac_only() else "auto-submitted"
+    st.success(f"✅ {len(new_schedules)} recurring schedule(s) saved "
+               f"(times in {tz_short(current_tz())}). They will be {where} at the defined time/day.")
+    sync_after_change()
+    show_sync_note()

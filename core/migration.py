@@ -23,6 +23,11 @@ def run_migration():
     """
     conn = get_connection()
 
+    # Columns added after the first release (CREATE TABLE IF NOT EXISTS
+    # does not add them to an existing database)
+    _add_column(conn, "schedules", "tz", "TEXT DEFAULT ''")
+    _add_column(conn, "user_settings", "time_zone", "TEXT DEFAULT ''")
+
     # One-time repair of Weekly schedules wrongly renamed to Daily
     _restore_weekly_frequencies(conn)
 
@@ -79,6 +84,14 @@ def run_migration():
         log.info(f"[MIGRATION] Renamed schedules.json -> {backup_path.name}")
     except Exception as e:
         log.warning(f"[MIGRATION] Could not rename schedules.json: {e}")
+
+
+def _add_column(conn, table, column, decl):
+    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        conn.commit()
+        log.info(f"[MIGRATION] Added column {table}.{column}")
 
 
 def _ensure_legacy_user(conn) -> int:

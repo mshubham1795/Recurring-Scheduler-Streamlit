@@ -22,7 +22,9 @@ def warning_icon(title, fail=False):
 def render_footer():
     """Render the app footer."""
     import streamlit as st
+    from config.constants import EXECUTION_MODE
     st.markdown(
-        '<div class="app-footer">Recurring Scheduler &middot; CLUWE Grid &middot; Eli Lilly</div>',
+        f'<div class="app-footer">Recurring Scheduler &middot; '
+        f'{"Brainiac cron" if EXECUTION_MODE == "brainiac" else "CLUWE Grid"} &middot; Eli Lilly</div>',
         unsafe_allow_html=True
     )

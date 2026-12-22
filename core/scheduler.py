@@ -17,7 +17,7 @@ from core.backup import request_backup
 from core.email_notify import send_session_expiry_notification
 from core.paths import to_linux
 from core.jobs import submit_job
-from config.constants import TZ_OFFSET_HOURS
+from config.constants import TZ_OFFSET_HOURS, EXECUTION_MODE
 
 log = logging.getLogger("SASBackend")
 
@@ -113,6 +113,11 @@ def _scheduler_loop():
                             continue
                     except Exception:
                         pass
+
+                # Brainiac mode: jobs run from users' crontabs; this loop only
+                # retires schedules past their end date and never submits to CLUWE
+                if EXECUTION_MODE == "brainiac":
+                    continue
 
                 # Check if should run today
                 if not should_run_today(sched):

@@ -69,10 +69,11 @@ def save_schedule(owner_id: int, sched: dict) -> int:
     now = datetime.now().isoformat()
 
     conn.execute("""
-        INSERT INTO schedules (owner_id, study, path, file, time, freq, days, end_date, priority, active, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO schedules (owner_id, study, path, file, time, freq, days, end_date, priority, active, created_at, updated_at, tz)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(owner_id, path, file, time) DO UPDATE SET
             study = excluded.study,
+            tz = excluded.tz,
             freq = excluded.freq,
             days = excluded.days,
             end_date = excluded.end_date,
@@ -91,6 +92,7 @@ def save_schedule(owner_id: int, sched: dict) -> int:
         sched.get("priority", "Medium"),
         1 if sched.get("active", True) else 0,
         now, now,
+        sched.get("tz", "") or "",
     ))
     conn.commit()
     request_backup()
@@ -112,7 +114,7 @@ def save_schedules(owner_id: int, schedules: list):
 def update_schedule(schedule_id: int, updates: dict):
     """Update specific fields of a schedule by ID."""
     conn = get_connection()
-    allowed = {"study", "path", "file", "time", "freq", "days", "end_date", "priority", "active"}
+    allowed = {"study", "path", "file", "time", "freq", "days", "end_date", "priority", "active", "tz"}
     fields = []
     values = []
     for k, v in updates.items():
@@ -206,5 +208,6 @@ def _row_to_schedule(row) -> dict:
         "days": row["days"],
         "endDate": row["end_date"],
         "priority": row["priority"],
+        "tz": row["tz"] or "",
         "active": bool(row["active"]),
     }

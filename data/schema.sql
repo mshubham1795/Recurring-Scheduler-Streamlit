@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     days        TEXT DEFAULT '',
     end_date    TEXT DEFAULT '',
     priority    TEXT DEFAULT 'Medium',
+    tz          TEXT DEFAULT '',          -- zone the time was entered in ('' = CRON_TZ)
     active      INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
@@ -53,7 +54,8 @@ CREATE TABLE IF NOT EXISTS user_settings (
     last_sync_at    TEXT DEFAULT '',
     last_sync_ok    INTEGER NOT NULL DEFAULT 0,
     last_sync_msg   TEXT DEFAULT '',
-    history_until   TEXT DEFAULT ''
+    history_until   TEXT DEFAULT '',
+    time_zone       TEXT DEFAULT ''        -- zone chosen at the top of the app
 );
 
 CREATE INDEX IF NOT EXISTS idx_schedules_active ON schedules(active, owner_id);

@@ -7,6 +7,11 @@ from core import auth
 from core.session_persist import get_session_registry
 
 
+def _target():
+    from config.constants import EXECUTION_MODE
+    return "Brainiac" if EXECUTION_MODE == "brainiac" else "CLUWE Grid"
+
+
 def render_login_page():
     """Render the login page."""
     # Center the login box — narrow width for a clean, premium look
@@ -26,7 +31,7 @@ def render_login_page():
                     unsafe_allow_html=True)
         st.markdown(
             "<p style='text-align:center; color:#555; font-size:13px; margin-bottom:20px;'>"
-            "Login with your Lilly credentials to access CLUWE Grid.</p>",
+            f"Login with your Lilly credentials to access {_target()}.</p>",
             unsafe_allow_html=True
         )
 
@@ -45,9 +50,7 @@ def render_login_page():
                     st.error("Both fields required.")
                 else:
                     with st.spinner("Connecting..."):
-                        ok, msg = auth.login_cluwe(
-                            username.strip(), password
-                        )
+                        ok, msg = auth.login(username.strip(), password)
                     if ok:
                         state = auth.get_user_auth_state()
                         st.session_state.authenticated = True

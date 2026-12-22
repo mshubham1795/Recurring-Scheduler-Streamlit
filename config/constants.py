@@ -67,8 +67,19 @@ BRAINIAC_APP_SERVER = os.environ.get("SCHEDULER_BRAINIAC_APPSERVER", "SASApp94L"
 # Extra SAS options for Brainiac runs. Default: no default SAS log (code that uses
 # PROC PRINTTO still writes its own). Set to "" to get the default log back.
 BRAINIAC_SAS_OPTIONS = os.environ.get("SCHEDULER_BRAINIAC_SAS_OPTIONS", "-log /dev/null")
-# Schedule times are IST; cron entries use this zone via CRON_TZ
+# Default zone for schedules/users that have none set (cron uses it via CRON_TZ)
 CRON_TZ = os.environ.get("SCHEDULER_CRON_TZ", "Asia/Kolkata")
+
+# Where scheduled jobs execute:
+#   "brainiac" -- each user's own crontab on Brainiac (login via Brainiac SSH)
+#   "cluwe"    -- this app submits jobs to CLUWE (original behaviour)
+EXECUTION_MODE = os.environ.get("SCHEDULER_EXECUTION", "brainiac").strip().lower()
+if EXECUTION_MODE not in ("brainiac", "cluwe"):
+    EXECUTION_MODE = "brainiac"
+
+# Name of the app's block in users' crontabs. A second copy of the app (e.g. a
+# test deployment) must use a different name so the two never overwrite each other.
+CRON_BLOCK_TAG = os.environ.get("SCHEDULER_CRON_BLOCK", "RecurringScheduler").strip() or "RecurringScheduler"
 
 # Lilly IDs that see the Admin tab (comma-separated override via env var)
 ADMIN_USERS = {
