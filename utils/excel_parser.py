@@ -163,8 +163,8 @@ _FREQ_ALIASES = {
     "biweekly": "Biweekly", "bi-weekly": "Biweekly", "fortnightly": "Biweekly",
     "every other week": "Biweekly", "alternate week": "Biweekly", "alternate weeks": "Biweekly",
     "monthly": "Monthly",
-    "sequence": "Sequence", "two programs in sequence": "Sequence", "chain": "Sequence",
-    "after": "Sequence", "in sequence": "Sequence",
+    # older templates: "Sequence" (two programs) is now Daily/Weekly + File_Name_2
+    "sequence": "Sequence", "two programs in sequence": "Sequence",
 }
 
 
@@ -174,10 +174,20 @@ def _parse_frequency(row, get_col):
     from core.paths import to_linux
     raw = get_col(row, 'Frequency')
     freq = _FREQ_ALIASES.get(raw.strip().lower(), raw.strip() or "Daily")
+    if freq == "Sequence":
+        freq = "Weekly" if get_col(row, 'Days_of_Week') else "Daily"
     extra = {"month_day": "", "week_parity": "", "run_after": ""}
-    if freq in ("Biweekly", "Monthly", "Sequence") and not brainiac_only():
-        return freq, extra, f"{freq} needs Brainiac execution"
+    name2 = get_col(row, 'File_Name_2')
+    if (freq in ("Biweekly", "Monthly") or name2) and not brainiac_only():
+        return freq, extra, f"{'Second program' if name2 else freq} needs Brainiac execution"
     try:
+        if name2:                       # optional 2nd program, for any frequency
+            if not name2.lower().endswith(".sas"):
+                name2 += ".sas"
+            path2 = get_col(row, 'File_Path_2') or get_col(row, 'File_Path')
+            extra["run_after"] = to_linux(path2.strip().strip('"')).rstrip("/") + "/" + name2
+        elif get_col(row, 'File_Path_2'):
+            raise ValueError("File_Path_2 is filled but File_Name_2 is empty")
         if freq == "Monthly":
             extra["month_day"] = parse_month_days(get_col(row, 'Day_of_Month'))
         elif freq == "Biweekly":
@@ -190,14 +200,6 @@ def _parse_frequency(row, get_col):
                 d = date.today().isoformat()
             datetime.strptime(d, "%Y-%m-%d")
             extra["week_parity"] = d
-        elif freq == "Sequence":
-            name2 = get_col(row, 'File_Name_2')
-            if not name2:
-                raise ValueError("File_Name_2 is required for Sequence")
-            if not name2.lower().endswith(".sas"):
-                name2 += ".sas"
-            path2 = get_col(row, 'File_Path_2') or get_col(row, 'File_Path')
-            extra["run_after"] = to_linux(path2.strip().strip('"')).rstrip("/") + "/" + name2
         elif freq not in ("Daily", "Weekly"):
             raise ValueError(f"unknown Frequency '{raw}'")
     except ValueError as e:
@@ -217,7 +219,7 @@ def _write_instructions_sheet(ws):
         ["  File_Name     -- SAS script filename (must end in .sas)"],
         ["  Start_Time    -- Execution time in HH:MM 24-hour format, in the time zone"],
         ["                   selected at the top of the app (e.g. IST or US Eastern)"],
-        ["  Frequency     -- Daily, Weekly, Biweekly, Monthly or Sequence (see below)"],
+        ["  Frequency     -- Daily, Weekly, Biweekly or Monthly (see below)"],
         [""],
         ["OPTIONAL COLUMNS:"],
         ["  Days_of_Week  -- Comma-separated days (e.g., Mon, Wed, Fri)"],
@@ -227,8 +229,9 @@ def _write_instructions_sheet(ws):
         ["  Day_of_Month  -- Monthly only: day(s) of the month, e.g. 5 or 1, 15"],
         ["  First_Run_Date -- Biweekly only: date of the first run (blank = today)."],
         ["                   It then runs every 14 days on that weekday."],
-        ["  File_Path_2   -- Sequence only: folder of the 2nd program (blank = File_Path)"],
-        ["  File_Name_2   -- Sequence only: the 2nd program, run after the 1st succeeds"],
+        ["  File_Name_2   -- Optional, any frequency: a 2nd program that runs right after"],
+        ["                   this one, ONLY if this one finished without errors (exit 0)"],
+        ["  File_Path_2   -- Folder of the 2nd program (blank = same as File_Path)"],
         [""],
         ["FREQUENCY OPTIONS:"],
         ["  Daily   -- Runs automatically Monday to Friday at the specified Start_Time."],
@@ -240,9 +243,6 @@ def _write_instructions_sheet(ws):
         ["             (e.g. Fri 25-Dec, Fri 08-Jan, Fri 22-Jan). Days_of_Week ignored."],
         ["  Monthly -- On Day_of_Month each month at Start_Time (Days_of_Week ignored)."],
         ["             Months without that day (e.g. 31) are skipped."],
-        ["  Sequence -- Program 1 (File_Path/File_Name) runs at Start_Time on Days_of_Week"],
-        ["             (blank = Mon-Fri); program 2 (File_Path_2/File_Name_2) starts right"],
-        ["             after it, ONLY if program 1 finished without errors (exit 0)."],
         [""],
         ["  In the Schedule sheet, pick Frequency from the drop-down. The columns that"],
         ["  frequency needs turn yellow; columns it does not use turn grey."],
@@ -297,24 +297,23 @@ def _write_schedule_sheet(ws, data_rows=None):
 
 
 # Frequencies offered in the Excel drop-down (same as the Add Task form)
-TEMPLATE_FREQUENCIES = ["Daily", "Weekly", "Biweekly", "Monthly", "Sequence"]
+TEMPLATE_FREQUENCIES = ["Daily", "Weekly", "Biweekly", "Monthly"]
 _TEMPLATE_ROWS = 500          # rows that get the drop-down / checks
 
 # Column letter -> frequencies that need it (highlighted when Frequency matches)
-_NEEDED_BY = {"F": ("Weekly", "Sequence"), "H": ("Monthly",), "I": ("Biweekly",),
-              "J": ("Sequence",), "K": ("Sequence",)}
+_NEEDED_BY = {"F": ("Weekly",), "H": ("Monthly",), "I": ("Biweekly",)}
 _COLUMN_NOTES = {
     "A": "Study name, e.g. GZME.",
     "B": "Folder of the program: Z:\\qa\\... or /lillyce/qa/...",
     "C": "Program file name, e.g. report.sas",
     "D": "Time HH:MM (24-hour) in the time zone selected at the top of the app.",
-    "E": "Pick from the list: Daily, Weekly, Biweekly, Monthly, Sequence.",
-    "F": "Weekly / Sequence: days, e.g. Mon, Wed, Fri (Sequence: blank = Mon-Fri).",
+    "E": "Pick from the list: Daily, Weekly, Biweekly, Monthly.",
+    "F": "Weekly only: days, e.g. Mon, Wed, Fri.",
     "G": "Optional last date (YYYY-MM-DD).",
     "H": "Monthly only: day(s) of month, e.g. 5 or 1, 15.",
     "I": "Biweekly only: date of the first run (YYYY-MM-DD). Then every 14 days.",
-    "J": "Sequence only: folder of program 2 (blank = same as File_Path).",
-    "K": "Sequence only: program 2, runs only if program 1 succeeds.",
+    "J": "Optional: folder of a 2nd program (blank = same as File_Path).",
+    "K": "Optional, any frequency: 2nd program, runs right after this one only if it succeeds.",
 }
 
 
@@ -339,7 +338,7 @@ def _add_sheet_helpers(ws, filled_rows):
     freq = DataValidation(type="list", formula1='"' + ",".join(TEMPLATE_FREQUENCIES) + '"',
                           allow_blank=True, showDropDown=False)
     freq.error, freq.errorTitle = "Pick a Frequency from the list.", "Frequency"
-    freq.prompt, freq.promptTitle = ("Daily, Weekly, Biweekly, Monthly or Sequence. The coloured "
+    freq.prompt, freq.promptTitle = ("Daily, Weekly, Biweekly or Monthly. The coloured "
                                      "columns are the extra details it needs."), "Frequency"
     freq.showErrorMessage = freq.showInputMessage = True
     freq.add(f"E2:E{last}")
@@ -399,7 +398,7 @@ def _next_biweekly(s):
 
 def _second_parts(s):
     p = s.get("run_after") or ""
-    if not p or s.get("freq") != "Sequence":
+    if not p:
         return ["", ""]
     return [p.rsplit("/", 1)[0], p.rsplit("/", 1)[-1]]
 
@@ -411,7 +410,7 @@ _EXAMPLE_ROWS = [
      "days": "Mon, Thu"},
     {"study": "ABCD", "path": _EX, "file": "missing_visit.sas", "time": "14:00", "freq": "Biweekly",
      "week_parity": "2026-12-25"},
-    {"study": "ABCD", "path": _EX, "file": "missing_visit.sas", "time": "10:30", "freq": "Sequence",
+    {"study": "ABCD", "path": _EX, "file": "missing_visit.sas", "time": "10:30", "freq": "Weekly",
      "days": "Mon", "run_after": _EX + "/cpt/CPT_Veeva_driver.sas"},
     {"study": "ABCD", "path": _EX, "file": "monthly_summary.sas", "time": "14:00", "freq": "Monthly",
      "month_day": "5"},

@@ -30,6 +30,15 @@ def run_migration():
     for col in ("month_day", "week_parity", "run_after"):
         _add_column(conn, "schedules", col, "TEXT DEFAULT ''")
 
+    # "Sequence" stopped being a frequency: a second program can follow any
+    # frequency. Old Sequence rows keep their second program and become
+    # Weekly (if they had days) or Daily.
+    n = conn.execute("UPDATE schedules SET freq = CASE WHEN TRIM(COALESCE(days, '')) != '' "
+                     "THEN 'Weekly' ELSE 'Daily' END WHERE freq = 'Sequence'").rowcount
+    if n:
+        conn.commit()
+        log.info(f"[MIGRATION] Converted {n} 'Sequence' schedule(s) to Daily/Weekly")
+
     # One-time repair of Weekly schedules wrongly renamed to Daily
     _restore_weekly_frequencies(conn)
 

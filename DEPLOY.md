@@ -51,11 +51,13 @@ Schedules saved before this existed are treated as IST.
 | Weekly | Days_of_Week | `M H * * <days>` |
 | Biweekly (every other week) | First_Run_Date | `M H * * <weekday of that date>`; run_job.sh runs only when today is a multiple of 14 days after First_Run_Date (25-Dec, 08-Jan, 22-Jan ...) |
 | Monthly | Day_of_Month (e.g. `5` or `1,15`) | `M H <day> * *` (day-of-week left `*`, since cron ORs the two fields) |
-| Sequence | File_Path_2 / File_Name_2 (+ Days_of_Week, blank = Mon-Fri) | `M H * * <days> run program 1 && run program 2` -- program 2 runs only if program 1 succeeded |
 
-run_job.sh exits 0 on success/warnings, 1 on failure and 3 when it skipped
-(end date passed, off-week), so program 2 of a sequence never runs after a
-failed or skipped program 1.
+Any schedule can name a **second program** (Add Task: "Run a second program
+after this one succeeds"; Excel: File_Path_2 / File_Name_2). It is joined to
+the same crontab line with `&&`. run_job.sh exits 0 on success/warnings, 1 on
+failure and 3 when it skipped (end date passed, off-week), so the second
+program never runs after a failed or skipped first one. Old "Sequence"
+schedules are converted to Weekly (if they had days) or Daily on start-up.
 
 ## Brainiac Cron (optional, per user)
 

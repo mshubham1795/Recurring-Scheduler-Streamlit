@@ -18,13 +18,13 @@ from core.brainiac_cron import brainiac_only, describe_when, parse_month_days
 
 _FREQ_LABELS = {"Daily": "Daily (Mon-Fri)", "Weekly": "Weekly (chosen days)",
                 "Biweekly": "Biweekly", "Monthly": "Monthly (day of month)",
-                "Sequence": "Two programs in sequence", "Run Now": "Run Now"}
+                "Run Now": "Run Now"}
 
 
 def _freq_options():
     base = ["Daily", "Weekly"]
     if brainiac_only():
-        base += ["Biweekly", "Monthly", "Sequence"]
+        base += ["Biweekly", "Monthly"]
     return base + ["Run Now"]
 
 
@@ -360,6 +360,7 @@ def _render_add_task():
         st.session_state["at_path2"] = ""
         st.session_state["at_file2"] = ""
         st.session_state["at_mday"] = ""
+        st.session_state["at_then"] = False
         st.session_state["at_freq"] = "Daily"
         st.session_state["_clear_add_form"] = False
 
@@ -401,7 +402,7 @@ def _render_add_task():
 
     with st.container(border=True):
         freq = st.session_state["at_freq"]
-        seq = freq == "Sequence"
+        seq = brainiac_only() and st.session_state.get("at_then", False)
         col1, col2, col3 = st.columns(3)
         with col1:
             study = st.text_input("Study", placeholder="XXXX", key="at_study")
@@ -411,6 +412,10 @@ def _render_add_task():
         with col3:
             file_name = st.text_input("File Name 1" if seq else "File Name",
                                       placeholder="check.sas", key="at_file")
+        if brainiac_only():
+            st.checkbox("Run a second program after this one succeeds", key="at_then",
+                        help="Program 2 starts right after program 1 finishes, on the same "
+                             "schedule, and only if program 1 had no errors (exit 0).")
         if seq:
             s1, s2, s3 = st.columns(3)
             with s1:
@@ -433,9 +438,8 @@ def _render_add_task():
             time_val = st.text_input(f"Time (HH:MM, {tz_short(current_tz())})",
                                      placeholder="10:00 (ignored for Run Now)", key="at_time")
         with col6:
-            if freq in ("Weekly", "Sequence"):
-                days = st.text_input("Days", key="at_days",
-                                     placeholder="Mon, Wed, Thu" + (" (blank = Mon-Fri)" if seq else ""))
+            if freq == "Weekly":
+                days = st.text_input("Days", key="at_days", placeholder="Mon, Wed, Thu")
             elif freq == "Monthly":
                 month_day = st.text_input("Day(s) of month", placeholder="5  or  1, 15",
                                           key="at_mday",
@@ -480,18 +484,20 @@ def _render_add_task():
         elif not study:
             st.error("Study name is required.")
         elif seq and not (file_name2 or "").strip():
-            st.error("File Name 2 is required for a sequence.")
+            st.error("File Name 2 is required (or untick 'Run a second program').")
         elif seq and _full(file_path, file_name) == _full(file_path2 or file_path, file_name2):
             st.error("Program 2 must be different from program 1.")
         elif freq == "Run Now":
             # Run Now: start immediately (Brainiac or CLUWE), don't save to database
             linux_path = _full(file_path, file_name)
             if brainiac_only():
-                if run_now_brainiac(linux_path):
+                then = _full(file_path2 or file_path, file_name2) if seq else ""
+                if run_now_brainiac(linux_path, then=then):
                     st.session_state["_clear_add_form"] = True
                     st.session_state["_add_task_success"] = (
-                        f"✅ Run Now started on Brainiac: {study}/{file_name}. "
-                        f"You will get an email with the result.")
+                        f"✅ Run Now started on Brainiac: {study}/{file_name}"
+                        + (f", then {file_name2} if it succeeds" if then else "")
+                        + ". You will get an email with the result.")
                     st.rerun()
                 return
             from core.jobs import submit_job
@@ -513,7 +519,7 @@ def _render_add_task():
                     if not start_date:
                         raise ValueError("Pick the first run date.")
                     extra["week_parity"] = start_date.isoformat()
-                elif seq:
+                if seq:
                     extra["run_after"] = _full(file_path2 or file_path, file_name2)
             except ValueError as e:
                 err = str(e)
@@ -530,7 +536,7 @@ def _render_add_task():
                     "file": file_name.strip(),
                     "time": time_val.strip(),
                     "freq": freq,
-                    "days": days.strip() if freq in ("Weekly", "Sequence") else "",
+                    "days": days.strip() if freq == "Weekly" else "",
                     "endDate": str(end_date) if end_date else "",
                     "priority": "Medium",
                     "tz": current_tz(),

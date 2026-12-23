@@ -104,7 +104,7 @@ def render():
             st.markdown(f"**{sched.get('study', '')}**")
         with cols[1]:
             fp = (sched.get('path', '') + '/' if sched.get('path') else '') + sched.get('file', '')
-            if sched.get("freq") == "Sequence":
+            if second_program(sched):
                 fp += f"  \n⤷ then {second_program(sched)}"
             st.write(fp)
         with cols[2]:
@@ -112,8 +112,7 @@ def render():
         with cols[3]:
             st.write(sched.get('freq', ''))
         with cols[4]:
-            st.write(describe_when(sched) if sched.get("freq") in ("Biweekly", "Monthly", "Sequence")
-                     else (sched.get('days', '') or '--'))
+            st.write(describe_when(sched))
         with cols[5]:
             st.write(sched.get('endDate', '') or 'No end')
         with cols[6]:
@@ -139,7 +138,7 @@ def _render_edit_form(idx, sched):
     st.markdown("---")
     st.markdown(f"**Edit: {sched.get('study', '')} / {sched.get('file', '')}**")
 
-    freq_options = ["Daily", "Weekly"] + (["Biweekly", "Monthly", "Sequence"] if brainiac_only() else [])
+    freq_options = ["Daily", "Weekly"] + (["Biweekly", "Monthly"] if brainiac_only() else [])
     cur = sched.get("freq", "Daily")
     fkey = f"edit_freq_{idx}"
     if st.session_state.get(fkey) not in freq_options:
@@ -147,11 +146,15 @@ def _render_edit_form(idx, sched):
     new_freq = st.session_state[fkey]
     new_mday = new_bdate = None
     new_program2 = ""
+    tkey = f"edit_then_{idx}"
+    if tkey not in st.session_state:
+        st.session_state[tkey] = bool(second_program(sched))
+    has_second = brainiac_only() and st.session_state[tkey]
 
     col1, col2, col3, col4, col5 = st.columns(5)
     with col1:
         current_program = (sched.get('path', '') + '/' if sched.get('path') else '') + sched.get('file', '')
-        new_program = st.text_input("Program 1 (path/file.sas)" if new_freq == "Sequence"
+        new_program = st.text_input("Program 1 (path/file.sas)" if has_second
                                     else "Program (path/file.sas)", value=current_program,
                                     key=f"edit_program_{idx}")
     with col2:
@@ -167,7 +170,7 @@ def _render_edit_form(idx, sched):
     with col3:
         st.selectbox("Frequency", freq_options, key=fkey, filter_mode=None)
     with col4:
-        if new_freq in ("Weekly", "Sequence"):
+        if new_freq == "Weekly":
             new_days = st.text_input("Days", value=sched.get("days", ""),
                                     key=f"edit_days_{idx}")
         elif new_freq == "Monthly":
@@ -181,7 +184,9 @@ def _render_edit_form(idx, sched):
     with col5:
         new_end = st.text_input("End Date (YYYY-MM-DD)", value=sched.get("endDate", ""),
                                key=f"edit_end_{idx}")
-    if new_freq == "Sequence":
+    if brainiac_only():
+        st.checkbox("Run a second program after this one succeeds", key=tkey)
+    if has_second:
         new_program2 = st.text_input("Program 2 (path/file.sas) -- runs only if program 1 succeeds",
                                      value=second_program(sched), key=f"edit_program2_{idx}")
 
@@ -195,7 +200,7 @@ def _render_edit_form(idx, sched):
                     extra["month_day"] = parse_month_days(new_mday)
                 elif new_freq == "Biweekly":
                     extra["week_parity"] = biweekly_start(new_bdate).isoformat()
-                elif new_freq == "Sequence":
+                if has_second:
                     p2 = to_linux(new_program2.strip().strip('"'))
                     if not p2.startswith("/"):
                         raise ValueError("Program 2 needs its full path (/lillyce/... or Z:\\...)")
@@ -251,7 +256,7 @@ def _run_now(sched):
         file_name += ".sas"
     linux_path = to_linux(sched.get("path", "")).rstrip("/") + "/" + file_name
     if brainiac_only():
-        then = second_program(sched) if sched.get("freq") == "Sequence" else ""
+        then = second_program(sched)
         if run_now_brainiac(linux_path, sched_id=sched.get("id"), tz=schedule_tz(sched), then=then):
             st.toast(f"✅ {sched.get('study', '')}/{sched.get('file', '')} started on Brainiac "
                      f"— you will get an email with the result")

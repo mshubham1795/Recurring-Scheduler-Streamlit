@@ -176,7 +176,7 @@ def restore_brainiac_users(usernames):
 # CRON ENTRIES (pure functions -- no SSH)
 # ============================================================================
 
-FREQUENCIES = ("Daily", "Weekly", "Biweekly", "Monthly", "Sequence")
+FREQUENCIES = ("Daily", "Weekly", "Biweekly", "Monthly")
 
 
 def _day_nums(days: str) -> str:
@@ -195,7 +195,7 @@ def _cron_days(sched) -> str:
     """Mirror scheduler.should_run_today: Daily = Mon-Fri; Weekly = listed days."""
     freq = (sched.get("freq") or "Daily").lower()
     days = (sched.get("days") or "").strip()
-    if freq in ("weekly", "custom", "sequence") and days:
+    if freq in ("weekly", "custom") and days:
         return _day_nums(days)
     return "1-5"
 
@@ -254,7 +254,7 @@ def program_key(sched) -> str:
 
 
 def second_program(sched) -> str:
-    """Full Linux path of a Sequence's second program ('' if none)."""
+    """Full Linux path of the program run after this one succeeds ('' if none)."""
     p = to_linux((sched.get("run_after") or "").strip().strip('"'))
     if p and not p.lower().endswith(".sas"):
         p += ".sas"
@@ -262,7 +262,13 @@ def second_program(sched) -> str:
 
 
 def describe_when(sched) -> str:
-    """Human description of when a schedule runs, for the UI."""
+    """Human description of when a schedule runs (and what follows it), for the UI."""
+    when = _describe_freq(sched)
+    second = second_program(sched).rsplit("/", 1)[-1]
+    return f"{when} · then {second} if it succeeds" if second else when
+
+
+def _describe_freq(sched) -> str:
     freq = sched.get("freq") or "Daily"
     days = (sched.get("days") or "").strip()
     if freq == "Monthly":
@@ -274,9 +280,6 @@ def describe_when(sched) -> str:
             return f"Biweekly: every other {start:%A} from {start:%d-%b-%Y}"
         except ValueError:
             return "Biweekly (no first run date)"
-    if freq == "Sequence":
-        second = second_program(sched).rsplit("/", 1)[-1] or "?"
-        return f"{days or 'Mon-Fri'}; then {second} if it succeeds"
     if freq == "Weekly":
         return f"Weekly ({days})" if days else "Weekly (Mon-Fri)"
     return "Daily (Mon-Fri)"
@@ -342,10 +345,10 @@ def desired_entries(user_id):
             hour, minute = _cron_time(s.get("time"))
             dom, dow, bstart = cron_fields(s)
             chain = []
-            if (s.get("freq") or "") == "Sequence":
-                second = second_program(s)
+            second = second_program(s)
+            if second:                       # any frequency may chain a 2nd program
                 if not second.startswith("/"):
-                    raise ValueError("Sequence needs the second program's full path")
+                    raise ValueError("the second program needs its full path")
                 chain = [(f"{s['id']}b", second, end)]
             line = (f"{minute} {hour} {dom} * {dow} "
                     f"{_command(s['id'], sas_path(s), end, tz, bstart, chain)}")
