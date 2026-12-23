@@ -177,7 +177,7 @@ def _render_edit_form(idx, sched):
         else:
             new_days = ""
             st.text_input("Days", value="", disabled=True, key=f"edit_days_off_{idx}_{new_freq}",
-                          placeholder="Mon-Fri" if new_freq == "Daily" else "Every other week")
+                          placeholder="Mon-Fri" if new_freq == "Daily" else "Biweekly")
     with col5:
         new_end = st.text_input("End Date (YYYY-MM-DD)", value=sched.get("endDate", ""),
                                key=f"edit_end_{idx}")

@@ -17,7 +17,7 @@ from ui.brainiac_auth import (current_tz, tz_short, sync_after_change, show_sync
 from core.brainiac_cron import brainiac_only, describe_when, parse_month_days
 
 _FREQ_LABELS = {"Daily": "Daily (Mon-Fri)", "Weekly": "Weekly (chosen days)",
-                "Biweekly": "Every other week", "Monthly": "Monthly (day of month)",
+                "Biweekly": "Biweekly", "Monthly": "Monthly (day of month)",
                 "Sequence": "Two programs in sequence", "Run Now": "Run Now"}
 
 

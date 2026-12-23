@@ -16,6 +16,10 @@ def _user():
     return st.session_state.get("auth_user", "").strip()
 
 
+def remembered_password():
+    return vault.get(_token(), _user())
+
+
 def password_input(key: str, label: str = None) -> str:
     """Call inside a form. Returns the remembered password or the typed one."""
     pw = vault.get(_token(), _user())
@@ -94,8 +98,8 @@ def sync_after_change():
         return
     pw = vault.get(_token(), _user())
     if not pw:
-        st.session_state["_sync_note"] = ("warning", "Saved. Enter your password in the Brainiac "
-                                                     "panel above to update your crontab.")
+        st.session_state["_sync_note"] = ("warning", "Saved. Enter your password in the box "
+                                                     "above to apply it on Brainiac.")
         return
     with st.spinner("Updating your Brainiac crontab..."):
         res = bc.sync_user(_user(), pw, user_id)

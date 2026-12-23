@@ -45,6 +45,24 @@ def _parse_csv(uploaded_file):
     return _rows_to_jobs(rows)
 
 
+def _cell_text(cell) -> str:
+    """Cell value as text: real Excel times -> HH:MM, dates -> YYYY-MM-DD."""
+    import datetime as _dt
+    if cell is None:
+        return ""
+    if isinstance(cell, _dt.datetime):
+        if (cell.hour, cell.minute, cell.second) != (0, 0, 0) and cell.year < 1901:
+            return f"{cell.hour:02d}:{cell.minute:02d}"          # time stored with a 1899/1900 date
+        return cell.strftime("%Y-%m-%d")
+    if isinstance(cell, _dt.date):
+        return cell.strftime("%Y-%m-%d")
+    if isinstance(cell, _dt.time):
+        return f"{cell.hour:02d}:{cell.minute:02d}"
+    if isinstance(cell, float) and cell.is_integer():
+        return str(int(cell))                                    # Day_of_Month 5.0 -> 5
+    return str(cell).strip()
+
+
 def _parse_excel(uploaded_file):
     """Parse an Excel file into job list."""
     wb = openpyxl.load_workbook(uploaded_file, data_only=True, read_only=True)
@@ -73,7 +91,7 @@ def _parse_excel(uploaded_file):
         row_dict = {}
         for i, cell in enumerate(row):
             if i < len(headers) and headers[i]:
-                row_dict[headers[i]] = str(cell).strip() if cell is not None else ""
+                row_dict[headers[i]] = _cell_text(cell)
         if any(v for v in row_dict.values()):
             rows_data.append(row_dict)
 
@@ -226,7 +244,10 @@ def _write_instructions_sheet(ws):
         ["             (blank = Mon-Fri); program 2 (File_Path_2/File_Name_2) starts right"],
         ["             after it, ONLY if program 1 finished without errors (exit 0)."],
         [""],
-        ["  See the Examples sheet for one row of each frequency."],
+        ["  In the Schedule sheet, pick Frequency from the drop-down. The columns that"],
+        ["  frequency needs turn yellow; columns it does not use turn grey."],
+        ["  Hover over a column header for help. See the Examples sheet for one row"],
+        ["  of each frequency."],
         [""],
         ["HOW IT WORKS:"],
         ["  1. Fill in the Schedule sheet with your SAS programs (one row per schedule)"],
@@ -269,9 +290,96 @@ def _write_schedule_sheet(ws, data_rows=None):
                 *_second_parts(s),
             ])
 
-    widths = [15, 60, 30, 12, 12, 20, 15, 14, 16, 60, 30]
+    widths = [15, 60, 30, 12, 14, 20, 15, 14, 16, 60, 30]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
+    _add_sheet_helpers(ws, len(data_rows or []))
+
+
+# Frequencies offered in the Excel drop-down (same as the Add Task form)
+TEMPLATE_FREQUENCIES = ["Daily", "Weekly", "Biweekly", "Monthly", "Sequence"]
+_TEMPLATE_ROWS = 500          # rows that get the drop-down / checks
+
+# Column letter -> frequencies that need it (highlighted when Frequency matches)
+_NEEDED_BY = {"F": ("Weekly", "Sequence"), "H": ("Monthly",), "I": ("Biweekly",),
+              "J": ("Sequence",), "K": ("Sequence",)}
+_COLUMN_NOTES = {
+    "A": "Study name, e.g. GZME.",
+    "B": "Folder of the program: Z:\\qa\\... or /lillyce/qa/...",
+    "C": "Program file name, e.g. report.sas",
+    "D": "Time HH:MM (24-hour) in the time zone selected at the top of the app.",
+    "E": "Pick from the list: Daily, Weekly, Biweekly, Monthly, Sequence.",
+    "F": "Weekly / Sequence: days, e.g. Mon, Wed, Fri (Sequence: blank = Mon-Fri).",
+    "G": "Optional last date (YYYY-MM-DD).",
+    "H": "Monthly only: day(s) of month, e.g. 5 or 1, 15.",
+    "I": "Biweekly only: date of the first run (YYYY-MM-DD). Then every 14 days.",
+    "J": "Sequence only: folder of program 2 (blank = same as File_Path).",
+    "K": "Sequence only: program 2, runs only if program 1 succeeds.",
+}
+
+
+def _add_sheet_helpers(ws, filled_rows):
+    """Frequency drop-down, input checks, header notes, and highlighting of
+    the columns the chosen Frequency needs."""
+    from openpyxl.comments import Comment
+    from openpyxl.formatting.rule import FormulaRule
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    last = max(_TEMPLATE_ROWS, filled_rows + 1)
+    header_fill = PatternFill("solid", fgColor="C00000")
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        note = _COLUMN_NOTES.get(cell.column_letter)
+        if note:
+            cell.comment = Comment(note, "Recurring Scheduler", width=320, height=70)
+    ws.freeze_panes = "A2"
+
+    freq = DataValidation(type="list", formula1='"' + ",".join(TEMPLATE_FREQUENCIES) + '"',
+                          allow_blank=True, showDropDown=False)
+    freq.error, freq.errorTitle = "Pick a Frequency from the list.", "Frequency"
+    freq.prompt, freq.promptTitle = ("Daily, Weekly, Biweekly, Monthly or Sequence. The coloured "
+                                     "columns are the extra details it needs."), "Frequency"
+    freq.showErrorMessage = freq.showInputMessage = True
+    freq.add(f"E2:E{last}")
+    ws.add_data_validation(freq)
+
+    time_ok = DataValidation(type="custom", allow_blank=True,
+                             formula1='OR(ISNUMBER(D2),ISNUMBER(TIMEVALUE(D2)))')
+    time_ok.error, time_ok.errorTitle = "Enter a time like 09:30 (24-hour).", "Start_Time"
+    time_ok.showErrorMessage = True
+    time_ok.add(f"D2:D{last}")
+    ws.add_data_validation(time_ok)
+
+    mday = DataValidation(type="custom", allow_blank=True,
+                          formula1='AND(LEN(H2)>0,ISERROR(SEARCH(".",H2)))')
+    mday.error, mday.errorTitle = "Day(s) of month 1-31, e.g. 5 or 1, 15.", "Day_of_Month"
+    mday.showErrorMessage = True
+    mday.add(f"H2:H{last}")
+    ws.add_data_validation(mday)
+
+    for col in ("G", "I"):
+        dv = DataValidation(type="date", operator="greaterThan", formula1="DATE(2000,1,1)",
+                            allow_blank=True)
+        dv.error, dv.errorTitle = "Enter a date (YYYY-MM-DD).", "Date"
+        dv.showErrorMessage = True
+        dv.add(f"{col}2:{col}{last}")
+        ws.add_data_validation(dv)
+        for r in range(2, last + 1):
+            ws[f"{col}{r}"].number_format = "yyyy-mm-dd"
+    for r in range(2, last + 1):
+        ws[f"D{r}"].number_format = "hh:mm"
+
+
+    need = PatternFill("solid", fgColor="FFF2CC")       # light yellow: fill this in
+    off = PatternFill("solid", fgColor="EDEDED")        # grey: not used by this frequency
+    for col, freqs in _NEEDED_BY.items():
+        rng = f"{col}2:{col}{last}"
+        cond = ",".join(f'$E2="{f}"' for f in freqs)
+        ws.conditional_formatting.add(rng, FormulaRule(formula=[f"OR({cond})"], fill=need))
+        ws.conditional_formatting.add(
+            rng, FormulaRule(formula=[f'AND($E2<>"",NOT(OR({cond})))'], fill=off))
 
 
 def _next_biweekly(s):

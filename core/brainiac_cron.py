@@ -239,7 +239,7 @@ def biweekly_start(value):
     try:
         return datetime.strptime(str(value or "").strip()[:10], "%Y-%m-%d").date()
     except ValueError:
-        raise ValueError("Every other week needs a first run date (YYYY-MM-DD)") from None
+        raise ValueError("Biweekly needs a first run date (YYYY-MM-DD)") from None
 
 
 def biweekly_runs(start, count=3) -> list:
@@ -271,9 +271,9 @@ def describe_when(sched) -> str:
     if freq == "Biweekly":
         try:
             start = biweekly_start(sched.get("week_parity"))
-            return f"Every other {start:%A} from {start:%d-%b-%Y}"
+            return f"Biweekly: every other {start:%A} from {start:%d-%b-%Y}"
         except ValueError:
-            return "Every other week (no start date)"
+            return "Biweekly (no first run date)"
     if freq == "Sequence":
         second = second_program(sched).rsplit("/", 1)[-1] or "?"
         return f"{days or 'Mon-Fri'}; then {second} if it succeeds"
